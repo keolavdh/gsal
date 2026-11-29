@@ -1,0 +1,839 @@
+// GSAL — Gagana Sāmoa as an Additional Language
+import { VOLUMES, scripturePath, MAGAZINES, MAGAZINE_FIRST_YEAR, MONTHS_SM, MONTHS_EN, STOPWORDS, PHRASES, SOUND_TIPS } from './data.js';
+import { state, onChange, setSetting, setLast, putCard, updateCard, deleteCard, liveCards, cardId } from './store.js';
+import { getPaired, getIssue, ApiError } from './api.js';
+import * as srs from './srs.js';
+import * as sync from './sync.js';
+
+const $main = document.getElementById('main');
+const $sheet = document.getElementById('sheet');
+const $toast = document.getElementById('toast');
+
+// ---------------------------------------------------------------- helpers
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const WORD_RE = /[\p{L}\p{M}'ʻ’]+/gu;
+const cleanWord = (w) => w.replace(/^[‘’']+/, '').replace(/[’'ʻ]+$/, '');
+const norm = (w) => cleanWord(w).toLowerCase().normalize('NFC');
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+const isEligible = (w) => w.length >= 3 && !STOPWORDS.has(w) && /\p{L}/u.test(w);
+
+let toastTimer;
+function toast(msg) {
+  $toast.textContent = msg;
+  $toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $toast.classList.remove('show'), 2200);
+}
+
+const ICON = {
+  prev: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>',
+  next: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>',
+  plus: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
+  check: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6L9 17l-5-5"/></svg>',
+  x: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>',
+  quiz: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+  edit: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+};
+
+// ---------------------------------------------------------------- theme
+const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = state.settings.theme;
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  const dark = t === 'dark' || (t !== 'light' && darkMQ.matches);
+  document.getElementById('brand-mark').src = dark ? './img/gsal-mark-dark.svg' : './img/gsal-mark-light.svg';
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', dark ? '#0A1E33' : '#F6FAFB'));
+}
+const isDark = () => document.documentElement.dataset.theme === 'dark' || (state.settings.theme !== 'light' && darkMQ.matches);
+darkMQ.addEventListener?.('change', applyTheme);
+
+// ---------------------------------------------------------------- view plumbing
+let view = { id: 0, actions: {}, onChange: null };
+let current = null; // the text last opened in the reader, for saving words and quizzes
+
+function mount(html, actions = {}, extra = {}) {
+  view = { id: view.id + 1, actions, ...extra };
+  $main.innerHTML = html;
+  return view.id;
+}
+const alive = (id) => view.id === id;
+
+$main.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el || !$main.contains(el)) return;
+  const fn = view.actions[el.dataset.act];
+  if (fn) { e.preventDefault(); fn(el, e); }
+});
+$main.addEventListener('change', (e) => {
+  const el = e.target.closest('[data-change]');
+  if (!el) return;
+  const fn = view.actions[el.dataset.change];
+  if (fn) fn(el, e);
+});
+$main.addEventListener('submit', (e) => {
+  const el = e.target.closest('[data-submit]');
+  if (!el) return;
+  e.preventDefault();
+  const fn = view.actions[el.dataset.submit];
+  if (fn) fn(el, e);
+});
+
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '') || 'read';
+  const [name, qs] = h.split('?');
+  return { name, q: new URLSearchParams(qs || '') };
+}
+
+function route() {
+  closeSheet();
+  const { name, q } = parseHash();
+  const tab = { read: 'read', mags: 'read', article: 'read', cards: 'cards', quiz: 'quiz', phrases: 'phrases' }[name] || '';
+  document.querySelectorAll('.tabbar a').forEach((a) => {
+    if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  window.scrollTo(0, 0);
+  switch (name) {
+    case 'mags': return renderMagazines(q);
+    case 'article': return renderArticle(q.get('p'));
+    case 'cards': return renderCards(q.get('all') === '1');
+    case 'quiz': return renderQuiz();
+    case 'phrases': return renderPhrases(q.get('c'));
+    case 'account': return renderAccount();
+    default: return renderScripture();
+  }
+}
+window.addEventListener('hashchange', route);
+
+// ---------------------------------------------------------------- shared reader bits
+function savedSet() {
+  return new Set(liveCards().map((c) => norm(c.sm)));
+}
+
+function wordsHtml(text, i, saved) {
+  let out = '';
+  let last = 0;
+  for (const m of text.matchAll(WORD_RE)) {
+    const raw = m[0];
+    const w = cleanWord(raw);
+    out += esc(text.slice(last, m.index));
+    if (!w) { out += esc(raw); last = m.index + raw.length; continue; }
+    const lead = raw.slice(0, raw.indexOf(w));
+    const trail = raw.slice(raw.indexOf(w) + w.length);
+    const cls = saved.has(norm(w)) ? 'w saved' : 'w';
+    out += `${esc(lead)}<button type="button" class="${cls}" data-act="word" data-i="${i}" data-w="${esc(w)}">${esc(w)}</button>${esc(trail)}`;
+    last = m.index + raw.length;
+  }
+  return out + esc(text.slice(last));
+}
+
+function blockHtml(p, i, mode, saved, showNumbers) {
+  const heading = p.kind === 'heading';
+  const en = p.en
+    ? (mode === 'side'
+      ? `<p class="entext">${esc(p.en)}</p>`
+      : `<button type="button" class="btn small soft reveal" data-act="reveal" data-i="${i}">Show English</button>`)
+    : '';
+  const num = showNumbers && !heading ? `<span class="n" aria-label="Verse ${p.n}">${esc(p.n)}</span>` : '<span></span>';
+  return `<article class="verse${heading ? ' heading' : ''}" data-i="${i}">${heading ? '' : num}
+    <div class="body"><p class="smtext" lang="sm">${wordsHtml(p.sm, i, saved)}</p>${en}</div></article>`;
+}
+
+function readerBody(doc, mode) {
+  const saved = savedSet();
+  const scripture = doc.type === 'scripture';
+  if (doc.aligned) {
+    return doc.pairs.map((p, i) => blockHtml(p, i, mode, saved, scripture)).join('');
+  }
+  // Paragraphs don't line up: Samoan in full, then the English version.
+  const sm = doc.pairs.map((p, i) => blockHtml({ ...p, en: '' }, i, mode, saved, scripture)).join('');
+  const en = doc.enBlocks.map((b) => `<p class="${b.kind === 'heading' ? 'display' : ''}" style="margin:0 0 10px">${esc(b.text)}</p>`).join('');
+  return `<div class="notice">The Samoan and English versions of this article don’t match paragraph for paragraph, so the English is shown in full below.</div>
+    ${sm}${en ? `<details class="card"><summary class="linkbtn">English version</summary><div style="margin-top:10px">${en}</div></details>` : ''}`;
+}
+
+function readerActions(doc) {
+  return {
+    word: (el) => {
+      const p = doc.pairs[+el.dataset.i];
+      openWordSheet({ word: el.dataset.w, ctxSm: p.sm, ctxEn: p.en, ref: refFor(doc, p) });
+    },
+    reveal: (el) => {
+      const p = doc.pairs[+el.dataset.i];
+      const para = document.createElement('p');
+      para.className = 'entext';
+      para.textContent = p.en;
+      el.replaceWith(para);
+    },
+    revealAll: () => {
+      $main.querySelectorAll('[data-act="reveal"]').forEach((b) => view.actions.reveal(b));
+    },
+    mode: (el) => {
+      setSetting('readMode', el.dataset.v);
+      route();
+    },
+    quiz: () => { location.hash = '#/quiz'; },
+    retry: () => route(),
+  };
+}
+
+function refFor(doc, p) {
+  if (doc.type === 'scripture') return `${doc.title}:${p.n}`;
+  return doc.title;
+}
+
+function modeSeg(mode) {
+  return `<div class="seg" role="group" aria-label="Reading mode">
+    <button type="button" data-act="mode" data-v="reveal" aria-pressed="${mode === 'reveal'}">Tap to reveal</button>
+    <button type="button" data-act="mode" data-v="side" aria-pressed="${mode === 'side'}">Side by side</button>
+  </div>`;
+}
+
+const sourceSeg = (which) => `<div class="chips" role="group" aria-label="What to read">
+  <a class="chip ${which === 'scriptures' ? 'on' : ''}" href="#/read" ${which === 'scriptures' ? 'aria-current="page"' : ''}>Scriptures</a>
+  <a class="chip ${which === 'mags' ? 'on' : ''}" href="#/mags" ${which === 'mags' ? 'aria-current="page"' : ''}>Magazines</a>
+</div>`;
+
+const skeleton = (n = 4) => Array.from({ length: n }, () => `<div class="card stack" aria-hidden="true">
+  <div class="skel" style="width:100%"></div><div class="skel" style="width:86%"></div><div class="skel" style="width:58%"></div></div>`).join('');
+
+function errorHtml(err) {
+  const msg = err instanceof ApiError && err.status === 404
+    ? 'This isn’t available in Samoan on the Church website.'
+    : (err?.message || 'Something went wrong.');
+  return `<div class="error" role="alert">${esc(msg)} <button class="linkbtn" data-act="retry">Try again</button></div>`;
+}
+
+// ---------------------------------------------------------------- scriptures
+function scripturePos() {
+  const s = state.last.scripture || { vol: 'bofm', book: '1-ne', ch: 1 };
+  const vol = VOLUMES.find((v) => v.id === s.vol) || VOLUMES[0];
+  const book = vol.books.find((b) => b[0] === s.book) || vol.books[0];
+  const ch = Math.min(Math.max(1, +s.ch || 1), book[2]);
+  return { vol, book, ch };
+}
+
+function stepChapter(delta) {
+  const { vol, book, ch } = scripturePos();
+  const flat = vol.books.flatMap((b) => Array.from({ length: b[2] }, (_, i) => [b[0], i + 1]));
+  const idx = flat.findIndex(([b, c]) => b === book[0] && c === ch);
+  const nxt = flat[idx + delta];
+  if (!nxt) return;
+  setLast('scripture', { vol: vol.id, book: nxt[0], ch: nxt[1] });
+  route();
+}
+
+async function renderScripture() {
+  const { vol, book, ch } = scripturePos();
+  const mode = state.settings.readMode;
+  const path = scripturePath(vol.id, book[0], ch);
+  const volOpts = VOLUMES.map((v) => `<option value="${v.id}" ${v.id === vol.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
+  const bookOpts = vol.books.map((b) => `<option value="${b[0]}" ${b[0] === book[0] ? 'selected' : ''}>${esc(b[1])}</option>`).join('');
+  const chOpts = Array.from({ length: book[2] }, (_, i) => `<option value="${i + 1}" ${i + 1 === ch ? 'selected' : ''}>${i + 1}</option>`).join('');
+
+  const id = mount(`
+    <div class="reader-head">
+      ${sourceSeg('scriptures')}
+      <div class="pickers">
+        <label class="sr" for="p-vol">Book of scripture</label><select id="p-vol" class="pick" data-change="vol">${volOpts}</select>
+        <label class="sr" for="p-book">Book</label><select id="p-book" class="pick" data-change="book">${bookOpts}</select>
+        <label class="sr" for="p-ch">Chapter</label><select id="p-ch" class="pick" data-change="ch">${chOpts}</select>
+      </div>
+      <div class="chapter-nav">
+        <button class="icon-btn" data-act="prev" aria-label="Previous chapter">${ICON.prev}</button>
+        <div class="chapter-title"><h1 id="ch-title" lang="sm">…</h1><p>${esc(book[1])} ${ch} · ${esc(vol.name)}</p></div>
+        <button class="icon-btn" data-act="next" aria-label="Next chapter">${ICON.next}</button>
+      </div>
+      ${modeSeg(mode)}
+    </div>
+    <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`,
+  {
+    vol: (el) => { const v = VOLUMES.find((x) => x.id === el.value); setLast('scripture', { vol: v.id, book: v.books[0][0], ch: 1 }); route(); },
+    book: (el) => { setLast('scripture', { vol: vol.id, book: el.value, ch: 1 }); route(); },
+    ch: (el) => { setLast('scripture', { vol: vol.id, book: book[0], ch: +el.value }); route(); },
+    prev: () => stepChapter(-1),
+    next: () => stepChapter(1),
+    retry: () => route(),
+    mode: (el) => { setSetting('readMode', el.dataset.v); route(); },
+  });
+
+  try {
+    const doc = await getPaired(path);
+    if (!alive(id)) return;
+    current = doc;
+    setLast('quizSource', { path, title: doc.title });
+    document.getElementById('ch-title').textContent = doc.title || `${book[1]} ${ch}`;
+    Object.assign(view.actions, readerActions(doc), {
+      vol: view.actions.vol, book: view.actions.book, ch: view.actions.ch, prev: view.actions.prev, next: view.actions.next,
+    });
+    document.getElementById('reader').innerHTML = `
+      ${mode === 'reveal' && doc.aligned ? '<div class="row" style="justify-content:space-between"><span class="small muted">Tap any Samoan word to save it.</span><button class="linkbtn small" data-act="revealAll">Show all English</button></div>' : '<p class="small muted" style="margin:0">Tap any Samoan word to save it.</p>'}
+      ${doc.summary ? `<p class="summary" lang="sm">${esc(doc.summary)}</p>` : ''}
+      ${readerBody(doc, mode)}
+      <div class="reader-foot">
+        <button class="btn soft" data-act="quiz">${ICON.quiz} Quiz me on this chapter</button>
+        <div class="row" style="justify-content:space-between">
+          <button class="btn small" data-act="prev">${ICON.prev} Previous</button>
+          <button class="btn small" data-act="next">Next ${ICON.next}</button>
+        </div>
+        <p class="source">Text from <a href="${esc(doc.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>. © Intellectual Reserve, Inc.</p>
+      </div>`;
+  } catch (err) {
+    if (!alive(id)) return;
+    document.getElementById('ch-title').textContent = `${book[1]} ${ch}`;
+    document.getElementById('reader').innerHTML = errorHtml(err);
+  }
+}
+
+// ---------------------------------------------------------------- magazines
+function issueList() {
+  const now = new Date();
+  const out = [];
+  let y = now.getFullYear();
+  let m = now.getMonth() + 2; // next month's issue is often already out
+  if (m > 12) { m -= 12; y += 1; }
+  while (y > MAGAZINE_FIRST_YEAR || (y === MAGAZINE_FIRST_YEAR && m >= 1)) {
+    out.push({ key: `${y}/${String(m).padStart(2, '0')}`, sm: `${MONTHS_SM[m - 1]} ${y}`, en: `${MONTHS_EN[m - 1]} ${y}` });
+    m -= 1;
+    if (m === 0) { m = 12; y -= 1; }
+  }
+  return out;
+}
+
+async function renderMagazines(q) {
+  const last = state.last.mag || {};
+  const magId = q.get('m') || last.id || 'liahona';
+  const mag = MAGAZINES.find((x) => x.id === magId) || MAGAZINES[0];
+  const issues = issueList();
+  const issueKey = q.get('i') || (last.id === mag.id && last.issue) || issues[1].key;
+  if (last.id !== mag.id || last.issue !== issueKey) setLast('mag', { id: mag.id, issue: issueKey });
+  const issue = issues.find((x) => x.key === issueKey) || issues[1];
+
+  const id = mount(`
+    <div class="reader-head">
+      ${sourceSeg('mags')}
+      <h1 class="display" style="margin:4px 0 0;font-size:28px;font-weight:800" lang="sm">Mekasini</h1>
+      <div class="mag-grid">
+        ${MAGAZINES.map((x) => `<a class="mag" href="#/mags?m=${x.id}" aria-pressed="${x.id === mag.id}" role="button">
+          <span class="t" lang="sm">${esc(x.sm)}</span><span class="s">${esc(x.en)}</span></a>`).join('')}
+      </div>
+      <div class="stack" style="gap:6px">
+        <span class="label">Issue</span>
+        <div class="chips" id="issue-chips">
+          ${issues.map((x) => `<a class="chip ${x.key === issue.key ? 'on' : ''}" href="#/mags?m=${mag.id}&i=${x.key}" lang="sm" ${x.key === issue.key ? 'aria-current="true"' : ''}>${esc(x.sm)}</a>`).join('')}
+        </div>
+      </div>
+    </div>
+    <span class="label">Articles</span>
+    <div id="articles" class="stack" style="margin-top:8px" aria-live="polite">${skeleton(3)}</div>`,
+  { retry: () => route() });
+
+  document.querySelector('#issue-chips .on')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+
+  const path = `/${mag.id}/${issue.key}`;
+  try {
+    const [sm, en] = await Promise.all([getIssue(path, 'smo'), getIssue(path, 'eng').catch(() => null)]);
+    if (!alive(id)) return;
+    const enTitles = new Map((en?.items || []).map((x) => [x.path, x.title]));
+    document.getElementById('articles').innerHTML = sm.items.map((a) => `
+      <a class="article-link" href="#/article?p=${encodeURIComponent(a.path)}">
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+          <span class="t" lang="sm">${esc(a.title)}</span>
+          ${enTitles.get(a.path) ? `<span class="e">${esc(enTitles.get(a.path))}</span>` : ''}
+        </div>${ICON.next}</a>`).join('');
+  } catch (err) {
+    if (!alive(id)) return;
+    document.getElementById('articles').innerHTML = err instanceof ApiError && err.status === 404
+      ? `<div class="empty"><h2>Not available yet</h2><p>The ${esc(issue.en)} issue of ${esc(mag.en.split(' ·')[0])} isn’t on the Church website in Samoan. Try another month.</p></div>`
+      : errorHtml(err);
+  }
+}
+
+async function renderArticle(path) {
+  const mode = state.settings.readMode;
+  if (!path) { location.hash = '#/mags'; return; }
+  const [, magId, y, m] = path.split('/');
+  const mag = MAGAZINES.find((x) => x.id === magId);
+  const month = parseInt(m, 10);
+  const id = mount(`
+    <div class="reader-head">
+      <a href="#/mags?m=${esc(magId)}&i=${esc(y)}/${esc(m)}" class="row" style="min-height:44px;font-weight:600">${ICON.prev}<span lang="sm">${esc(mag?.sm || '')} · ${esc(MONTHS_SM[month - 1] || '')} ${esc(y)}</span></a>
+      <h1 id="a-title" lang="sm" style="margin:0;font-family:Literata,serif;font-weight:500;font-size:24px;line-height:1.3">…</h1>
+      <p id="a-title-en" class="muted" style="margin:0;font-size:14px"></p>
+      ${modeSeg(mode)}
+    </div>
+    <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`, { retry: () => route(), mode: (el) => { setSetting('readMode', el.dataset.v); route(); } });
+  try {
+    const doc = await getPaired(path);
+    if (!alive(id)) return;
+    current = doc;
+    setLast('quizSource', { path, title: doc.title });
+    document.getElementById('a-title').textContent = doc.title;
+    document.getElementById('a-title-en').textContent = doc.titleEn;
+    Object.assign(view.actions, readerActions(doc));
+    document.getElementById('reader').innerHTML = `
+      ${mode === 'reveal' && doc.aligned ? '<div class="row" style="justify-content:space-between"><span class="small muted">Tap any Samoan word to save it.</span><button class="linkbtn small" data-act="revealAll">Show all English</button></div>' : ''}
+      ${readerBody(doc, mode)}
+      <div class="reader-foot">
+        <button class="btn soft" data-act="quiz">${ICON.quiz} Quiz me on this article</button>
+        <p class="source">Text from <a href="${esc(doc.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>. © Intellectual Reserve, Inc.</p>
+      </div>`;
+  } catch (err) {
+    if (!alive(id)) return;
+    document.getElementById('a-title').textContent = '';
+    document.getElementById('reader').innerHTML = errorHtml(err);
+  }
+}
+
+// ---------------------------------------------------------------- save-word sheet
+function openSheet(html, actions) {
+  $sheet.innerHTML = `<div class="sheet-body"><div class="grabber" aria-hidden="true"></div>${html}</div>`;
+  $sheet._actions = actions;
+  if (!$sheet.open) $sheet.showModal();
+}
+function closeSheet() { if ($sheet.open) $sheet.close(); }
+$sheet.addEventListener('click', (e) => {
+  if (e.target === $sheet) { closeSheet(); return; }
+  const el = e.target.closest('[data-act]');
+  if (el && $sheet._actions?.[el.dataset.act]) { e.preventDefault(); $sheet._actions[el.dataset.act](el); }
+});
+$sheet.addEventListener('submit', (e) => {
+  e.preventDefault();
+  $sheet._actions?.submit?.(e.target);
+});
+
+function openWordSheet({ word, ctxSm, ctxEn, ref, existing }) {
+  const id = cardId(word);
+  const card = existing || (state.cards[id] && !state.cards[id].deleted ? state.cards[id] : null);
+  const enCtx = card ? card.ctxEn : ctxEn;
+  openSheet(`
+    <form class="stack" style="gap:16px" data-form>
+      <div class="row" style="justify-content:space-between;align-items:baseline">
+        <h2 id="sheet-title" lang="sm">${esc(card ? card.sm : word)}</h2>
+        <span class="small muted" lang="sm">${esc(card ? card.ref : ref)}</span>
+      </div>
+      ${enCtx ? `<div class="ctx"><span class="label">In this verse</span><p>${esc(clip(enCtx, 320))}</p></div>` : ''}
+      <div class="stack" style="gap:6px">
+        <label for="meaning" style="font-weight:600;font-size:14px">Your meaning</label>
+        <input id="meaning" name="meaning" class="text" autocomplete="off" value="${esc(card?.en || '')}" placeholder="What do you think it means?">
+        <span class="small muted">Write it in your own words${enCtx ? ' — the English verse is your clue' : ''}.</span>
+      </div>
+      ${card ? '<span class="small muted">Already in your cards.</span>' : ''}
+      <div class="btn-row">
+        <button type="button" class="btn" data-act="cancel">Cancel</button>
+        <button type="submit" class="btn primary">${card ? 'Save' : 'Add to cards'}</button>
+      </div>
+      ${card ? '<button type="button" class="linkbtn" data-act="remove" style="color:var(--coral-ink)">Remove from cards</button>' : ''}
+    </form>`, {
+    cancel: closeSheet,
+    remove: () => { deleteCard(card.id); closeSheet(); toast('Removed from cards'); refreshSaved(); },
+    submit: (form) => {
+      const en = form.meaning.value.trim();
+      if (card) updateCard(card.id, { en });
+      else putCard({ sm: word, en, ctxSm: clip(ctxSm || '', 400), ctxEn: clip(ctxEn || '', 400), ref });
+      closeSheet();
+      toast(card ? 'Saved' : `“${card ? card.sm : word}” added to cards`);
+      refreshSaved();
+    },
+  });
+  setTimeout(() => document.getElementById('meaning')?.focus(), 50);
+}
+
+function refreshSaved() {
+  const saved = savedSet();
+  $main.querySelectorAll('.w').forEach((b) => b.classList.toggle('saved', saved.has(norm(b.dataset.w))));
+  if (typeof view.refresh === 'function') view.refresh();
+}
+
+// ---------------------------------------------------------------- flashcards
+function highlight(text, word) {
+  const t = esc(text);
+  const w = esc(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!w) return t;
+  return t.replace(new RegExp(`(^|[^\\p{L}])(${w})(?![\\p{L}])`, 'iu'), '$1<mark>$2</mark>');
+}
+
+function renderCards(showAll) {
+  const dir = state.settings.cardDir;
+  const all = liveCards();
+  const queue = srs.dueQueue(all, dir);
+  const seg = `<div class="seg" role="group" aria-label="Cards view" style="margin-bottom:12px">
+      <button type="button" data-act="tab" data-v="review" aria-pressed="${!showAll}">Review</button>
+      <button type="button" data-act="tab" data-v="all" aria-pressed="${showAll}">All cards (${all.length})</button></div>`;
+  const common = { tab: (el) => { location.hash = el.dataset.v === 'all' ? '#/cards?all=1' : '#/cards'; } };
+
+  if (showAll) return renderCardList(seg, all, common);
+
+  if (!all.length) {
+    mount(`${seg}<div class="empty"><h2>No cards yet</h2><p>Tap any Samoan word while you read, or add phrases from the Phrases tab.</p>
+      <div class="row" style="justify-content:center;margin-top:12px"><a class="btn primary" href="#/read">Start reading</a><a class="btn" href="#/phrases">Phrases</a></div></div>`, common);
+    return;
+  }
+
+  let session = { queue, done: 0, total: queue.length, shown: false };
+  const draw = () => {
+    const item = session.queue[0];
+    const dirSeg = `<div class="seg" role="group" aria-label="Card direction" style="margin-bottom:12px">
+      ${[['fwd', 'Samoan first'], ['rev', 'English first'], ['mixed', 'Mixed']].map(([v, l]) => `<button type="button" data-act="dir" data-v="${v}" aria-pressed="${dir === v}">${l}</button>`).join('')}</div>`;
+    if (!item) {
+      const upcoming = all.flatMap((c) => (dir === 'mixed' ? ['fwd', 'rev'] : [dir]).filter((d) => d === 'fwd' || c.en).map((d) => c[d].due)).filter((d) => d > Date.now()).sort((a, b) => a - b)[0];
+      mount(`${seg}${dirSeg}<div class="empty"><h2>All done for now</h2><p>${upcoming ? `Next review in ${srs.label(upcoming - Date.now())}.` : 'Nothing due.'}</p>
+        <div class="row" style="justify-content:center;margin-top:12px"><a class="btn primary" href="#/read">Keep reading</a><a class="btn" href="#/quiz">Take a quiz</a></div></div>`,
+      { ...common, dir: setDir });
+      return;
+    }
+    const { card: c, dir: d } = item;
+    const rev = d === 'rev';
+    const pv = srs.preview(c[d]);
+    const pct = Math.round((session.done / Math.max(1, session.total)) * 100);
+    const front = rev
+      ? `<span class="meaning">${esc(c.en)}</span>${c.ctxEn ? `<span class="ctx">${esc(clip(c.ctxEn, 220))}</span>` : ''}`
+      : `<span class="big" lang="sm">${esc(c.sm)}</span>${c.ctxSm ? `<span class="ctx" lang="sm">${highlight(clip(c.ctxSm, 220), c.sm)}</span>` : ''}`;
+    const back = rev
+      ? `<span class="big" lang="sm">${esc(c.sm)}</span>${c.ctxSm ? `<span class="ctx" lang="sm">${highlight(clip(c.ctxSm, 220), c.sm)}</span>` : ''}`
+      : `<span class="meaning">${esc(c.en || '(no meaning saved yet)')}</span>${c.ctxEn ? `<span class="ctx">${esc(clip(c.ctxEn, 220))}</span>` : ''}`;
+    mount(`${seg}
+      <div class="page-head" style="margin-top:0"><span class="meta">${session.queue.length} due</span><span class="meta">${session.done} done</span></div>
+      <div class="progress" aria-hidden="true" style="margin-bottom:12px"><i style="width:${pct}%"></i></div>
+      ${dirSeg}
+      <button type="button" class="flash" data-act="flip" aria-label="${session.shown ? 'Card' : 'Show answer'}">
+        <span class="tag">${rev ? 'Recall' : 'Recognise'}${c.ref ? ` · <span lang="sm">${esc(c.ref)}</span>` : ''}</span>
+        ${front}
+        ${session.shown ? `<span class="answer">${back}</span>` : `<span class="hint">${rev ? 'Recall the Samoan word, then tap to check' : 'Tap to show the meaning'}</span>`}
+      </button>
+      <div style="margin-top:12px">${session.shown
+    ? `<div class="grades">${srs.GRADES.map((g) => `<button type="button" class="grade ${g}" data-act="grade" data-g="${g}">${g[0].toUpperCase() + g.slice(1)}<small>${pv[g]}</small></button>`).join('')}</div>`
+    : '<button type="button" class="btn primary block" data-act="flip">Show answer</button>'}</div>
+      <div class="row" style="justify-content:center;margin-top:8px"><button class="linkbtn small" data-act="edit">${ICON.edit} Edit card</button></div>`,
+    {
+      ...common,
+      dir: setDir,
+      flip: () => { if (!session.shown) { session.shown = true; draw(); } },
+      grade: (el) => {
+        const g = el.dataset.g;
+        updateCard(c.id, { [d]: srs.next(c[d], g) });
+        session.queue.shift();
+        if (g === 'again') session.queue.push({ card: state.cards[c.id], dir: d });
+        else session.done += 1;
+        session.shown = false;
+        draw();
+      },
+      edit: () => openWordSheet({ word: c.sm, existing: c }),
+    }, { refresh: () => renderCards(false) });
+  };
+  const setDir = (el) => { setSetting('cardDir', el.dataset.v); renderCards(false); };
+  draw();
+}
+
+function renderCardList(seg, all, common) {
+  const list = (filter) => all
+    .filter((c) => !filter || norm(c.sm).includes(norm(filter)) || c.en.toLowerCase().includes(filter.toLowerCase()))
+    .sort((a, b) => a.sm.localeCompare(b.sm, 'sm'))
+    .map((c) => `<div class="item"><div class="grow"><span class="t" lang="sm">${esc(c.sm)}</span><span class="e">${esc(c.en || '—')}${c.ref ? ` · <span lang="sm">${esc(c.ref)}</span>` : ''}</span></div>
+      <button class="icon-btn" style="border:none;background:transparent" data-act="edit" data-id="${esc(c.id)}" aria-label="Edit ${esc(c.sm)}">${ICON.edit}</button>
+      <button class="icon-btn" style="border:none;background:transparent" data-act="del" data-id="${esc(c.id)}" aria-label="Delete ${esc(c.sm)}">${ICON.x}</button></div>`).join('')
+    || '<p class="muted">No matching cards.</p>';
+  mount(`${seg}
+    <label class="sr" for="card-search">Search cards</label>
+    <input id="card-search" class="text" type="search" placeholder="Search cards" autocomplete="off" style="margin-bottom:12px">
+    <div class="stack cardlist" id="card-list" style="gap:8px">${list('')}</div>`,
+  {
+    ...common,
+    edit: (el) => openWordSheet({ word: state.cards[el.dataset.id].sm, existing: state.cards[el.dataset.id] }),
+    del: (el) => {
+      const c = state.cards[el.dataset.id];
+      deleteCard(c.id);
+      toast(`Deleted “${c.sm}”`);
+      renderCards(true);
+    },
+  }, { refresh: () => renderCards(true) });
+  document.getElementById('card-search').addEventListener('input', (e) => {
+    document.getElementById('card-list').innerHTML = list(e.target.value.trim());
+  });
+}
+
+// ---------------------------------------------------------------- quiz
+function buildQuiz(doc, type, n = 10) {
+  const pairs = doc.pairs.filter((p) => p.kind !== 'heading');
+  const pool = [...new Set(pairs.flatMap((p) => [...p.sm.matchAll(WORD_RE)].map((m) => cleanWord(m[0])).filter((w) => isEligible(norm(w)))))];
+  const poolNorm = new Map(pool.map((w) => [norm(w), w]));
+  const qs = [];
+  const used = new Set();
+  const canGap = poolNorm.size >= 4;
+  const withEn = pairs.filter((p) => p.en);
+  const canMatch = doc.aligned && withEn.length >= 4;
+  let tries = 0;
+  while (qs.length < n && tries++ < n * 20) {
+    const t = type === 'gap' ? (canGap ? 'gap' : 'match') : (canMatch ? 'match' : 'gap');
+    if (t === 'gap' && canGap) {
+      const p = pick(pairs);
+      const words = [...p.sm.matchAll(WORD_RE)].map((m) => ({ raw: m[0], w: cleanWord(m[0]), idx: m.index })).filter((x) => isEligible(norm(x.w)));
+      if (!words.length) continue;
+      const target = pick(words);
+      const key = `${p.id}|${norm(target.w)}`;
+      if (used.has(key)) continue;
+      used.add(key);
+      const others = shuffle([...poolNorm.keys()].filter((k) => k !== norm(target.w))).slice(0, 3).map((k) => poolNorm.get(k));
+      const start = target.idx + target.raw.indexOf(target.w);
+      qs.push({
+        type: 'gap', ref: refFor(doc, p), answer: target.w, before: p.sm.slice(0, start), after: p.sm.slice(start + target.w.length),
+        hint: p.en, ctxSm: p.sm, ctxEn: p.en, options: shuffle([target.w, ...others]),
+      });
+    } else if (t === 'match' && canMatch) {
+      const p = pick(withEn);
+      if (used.has(p.id)) continue;
+      used.add(p.id);
+      const others = shuffle(withEn.filter((x) => x.id !== p.id)).slice(0, 3).map((x) => x.en);
+      qs.push({ type: 'match', ref: refFor(doc, p), sm: p.sm, answer: p.en, options: shuffle([p.en, ...others]) });
+    } else break;
+  }
+  return qs;
+}
+
+async function renderQuiz() {
+  const type = state.settings.quizType || 'gap';
+  const seg = `<div class="seg" role="group" aria-label="Quiz type" style="margin-bottom:12px">
+    <button type="button" data-act="type" data-v="gap" aria-pressed="${type === 'gap'}">Fill the gap</button>
+    <button type="button" data-act="type" data-v="match" aria-pressed="${type === 'match'}">Match the meaning</button></div>`;
+  const src = state.last.quizSource;
+  const baseActions = { type: (el) => { setSetting('quizType', el.dataset.v); renderQuiz(); }, retry: () => renderQuiz() };
+  if (!src) {
+    mount(`<div class="page-head"><h1>Quiz</h1></div>${seg}<div class="empty"><h2>Open something to read first</h2>
+      <p>Quizzes use the chapter or article you last opened.</p><a class="btn primary" href="#/read" style="margin-top:12px">Go to Read</a></div>`, baseActions);
+    return;
+  }
+  const id = mount(`<div class="page-head"><h1>Quiz</h1><span class="meta" lang="sm">${esc(src.title || '')}</span></div>${seg}<div id="quiz" class="stack">${skeleton(2)}</div>`, baseActions);
+  let doc = current?.path === src.path ? current : null;
+  if (!doc) {
+    try { doc = await getPaired(src.path); } catch (err) {
+      if (alive(id)) document.getElementById('quiz').innerHTML = errorHtml(err);
+      return;
+    }
+  }
+  if (!alive(id)) return;
+  const qs = buildQuiz(doc, type);
+  if (!qs.length) {
+    document.getElementById('quiz').innerHTML = '<div class="empty"><h2>Not enough text for a quiz</h2><p>Try a longer chapter or article.</p></div>';
+    return;
+  }
+  const s = { i: 0, score: 0, picked: null, missed: [] };
+  const draw = () => {
+    const box = document.getElementById('quiz');
+    if (!box) return;
+    if (s.i >= qs.length) {
+      const missedGap = s.missed.filter((q) => q.type === 'gap');
+      box.innerHTML = `<div class="card stack" style="text-align:center;padding:28px 20px">
+        <span class="label">Your score</span>
+        <span class="display" style="font-size:44px;font-weight:800">${s.score} / ${qs.length}</span>
+        <p class="muted" style="margin:0">${s.score === qs.length ? 'Mālō! Every answer right.' : 'Keep going — each round helps the words stick.'}</p>
+        ${missedGap.length ? `<button class="btn soft" data-act="saveMissed">${ICON.plus} Add the ${missedGap.length} missed word${missedGap.length > 1 ? 's' : ''} to cards</button>` : ''}
+        <button class="btn primary" data-act="again">New quiz</button></div>`;
+      return;
+    }
+    const q = qs[s.i];
+    const answered = s.picked !== null;
+    const opts = q.options.map((o, k) => {
+      let cls = 'option' + (q.type === 'gap' ? ' smw' : '');
+      let mk = '';
+      if (answered && o === q.answer) { cls += ' right'; mk = 'Correct'; }
+      else if (answered && k === s.picked) { cls += ' wrong'; mk = 'Not this one'; }
+      return `<button type="button" class="${cls}" data-act="answer" data-k="${k}" ${answered ? 'aria-disabled="true"' : ''} ${q.type === 'gap' ? 'lang="sm"' : ''}>
+        <span>${esc(q.type === 'match' ? clip(o, 180) : o)}</span><span class="mk">${mk}</span></button>`;
+    }).join('');
+    const prompt = q.type === 'gap'
+      ? `<p class="q-text" lang="sm">${esc(q.before)}<span class="blank">${answered ? esc(q.answer) : '&nbsp;'}</span>${esc(q.after)}</p>
+         ${q.hint ? `<p class="small muted" style="margin:0">Hint: ${esc(clip(q.hint, 260))}</p>` : ''}`
+      : `<p class="small muted" style="margin:0">Which English matches this?</p><p class="q-text" lang="sm">${esc(clip(q.sm, 320))}</p>`;
+    box.innerHTML = `<div class="row" style="justify-content:space-between"><span class="small muted">Question ${s.i + 1} of ${qs.length}</span><span class="small muted">Score ${s.score}</span></div>
+      <section class="card stack"><span class="label" lang="sm">${esc(q.ref)}</span>${prompt}</section>
+      <div class="stack" style="gap:10px">${opts}</div>
+      ${answered ? `<button class="btn primary block" data-act="next">${s.i + 1 === qs.length ? 'See score' : 'Next question'}</button>` : ''}`;
+  };
+  Object.assign(view.actions, {
+    answer: (el) => {
+      if (s.picked !== null) return;
+      s.picked = +el.dataset.k;
+      const q = qs[s.i];
+      if (q.options[s.picked] === q.answer) s.score += 1; else s.missed.push(q);
+      draw();
+    },
+    next: () => { s.i += 1; s.picked = null; draw(); window.scrollTo(0, 0); },
+    again: () => renderQuiz(),
+    saveMissed: (el) => {
+      for (const q of s.missed.filter((x) => x.type === 'gap')) {
+        const existing = state.cards[cardId(q.answer)];
+        if (!existing || existing.deleted) putCard({ sm: q.answer, en: '', ctxSm: clip(q.ctxSm, 400), ctxEn: clip(q.ctxEn || '', 400), ref: q.ref });
+      }
+      el.disabled = true;
+      el.textContent = 'Added — give them a meaning in Cards';
+    },
+  });
+  draw();
+}
+
+// ---------------------------------------------------------------- phrases
+function renderPhrases(catParam) {
+  const cats = Object.keys(PHRASES);
+  const cat = cats.includes(catParam) ? catParam : (state.settings.phraseCat && cats.includes(state.settings.phraseCat) ? state.settings.phraseCat : cats[0]);
+  const saved = savedSet();
+  const items = PHRASES[cat];
+  mount(`<div class="page-head"><h1>Phrases</h1></div>
+    <div class="chips" style="margin-bottom:12px">${cats.map((c) => `<button type="button" class="chip" data-act="cat" data-v="${esc(c)}" aria-pressed="${c === cat}">${esc(c)}</button>`).join('')}</div>
+    <details class="tips" style="margin-bottom:12px"><summary>How Samoan sounds</summary>
+      <ul>${SOUND_TIPS.map(([k, v]) => `<li><b lang="sm">${esc(k)}</b> ${esc(v)}</li>`).join('')}</ul></details>
+    <div class="stack" style="gap:8px">
+      ${items.map(([sm, en], i) => {
+    const has = saved.has(norm(sm));
+    return `<div class="phrase"><div class="grow"><span class="t" lang="sm">${esc(sm)}</span><span class="e">${esc(en)}</span></div>
+          <button class="icon-btn" data-act="add" data-i="${i}" aria-label="${has ? `${esc(sm)} is in your cards` : `Add ${esc(sm)} to cards`}" ${has ? 'aria-disabled="true" style="color:var(--ok)"' : ''}>${has ? ICON.check : ICON.plus}</button></div>`;
+  }).join('')}
+    </div>
+    <button class="btn soft block" data-act="addAll" style="margin-top:14px">${ICON.plus} Add all ${items.length} to cards</button>`,
+  {
+    cat: (el) => { setSetting('phraseCat', el.dataset.v); renderPhrases(el.dataset.v); },
+    add: (el) => {
+      const [sm, en] = items[+el.dataset.i];
+      if (saved.has(norm(sm))) return;
+      putCard({ sm, en, ref: `Phrases · ${cat}` });
+      toast(`“${sm}” added to cards`);
+      renderPhrases(cat);
+    },
+    addAll: () => {
+      let n = 0;
+      for (const [sm, en] of items) if (!saved.has(norm(sm))) { putCard({ sm, en, ref: `Phrases · ${cat}` }); n += 1; }
+      toast(n ? `${n} added to cards` : 'All already in your cards');
+      renderPhrases(cat);
+    },
+  });
+}
+
+// ---------------------------------------------------------------- account
+function avatarHtml(user, cls = 'avatar') {
+  if (!user) return '';
+  if (user.photo) return `<span class="${cls}" style="background-image:url('${esc(user.photo)}')" aria-hidden="true"></span>`;
+  return `<span class="${cls}" aria-hidden="true">${esc((user.name || user.email || '?')[0].toUpperCase())}</span>`;
+}
+
+async function renderAccount() {
+  const a = sync.auth;
+  const theme = state.settings.theme;
+  const logo = isDark() ? './img/gsal-logo-dark.svg' : './img/gsal-logo-light.svg';
+  let top = '';
+  if (a.status === 'disabled') {
+    top = `<div class="signin"><img src="${logo}" alt="GSAL — Gagana Samoa as an Additional Language">
+      <p class="muted" style="margin:0">Accounts aren’t switched on for this copy of GSAL. Your cards are saved on this device.</p></div>`;
+  } else if (a.status === 'loading') {
+    top = `<div class="card stack">${'<div class="skel" style="width:60%"></div>'.repeat(2)}</div>`;
+  } else if (a.status === 'signed-out' || a.status === 'not-invited') {
+    top = `<div class="signin"><img src="${logo}" alt="GSAL — Gagana Samoa as an Additional Language">
+      ${a.status === 'not-invited'
+    ? `<div class="card stack" role="alert" style="text-align:left"><h1 style="font-size:20px">You’re not on the invite list yet</h1>
+          <p class="muted" style="margin:0">${esc(a.user?.email || 'This Google account')} isn’t invited. Ask the person who shared GSAL with you to add your email, then try again.</p></div>`
+    : `<h1>Keep your progress on every device</h1><p class="muted" style="margin:0">Sign in to save your flashcards, review schedule and place in each book. GSAL is invite only.</p>`}
+      <button class="btn block" data-act="signin" style="height:54px;font-size:16px">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 12h8"/></svg>
+        ${a.status === 'not-invited' ? 'Try a different Google account' : 'Continue with Google'}</button>
+      ${a.error ? `<div class="error">${esc(a.error)}</div>` : ''}
+      <a href="#/read" class="linkbtn" style="display:block">Keep using GSAL without an account</a>
+      <p class="small muted" style="margin:0">Without an account, your cards stay on this device only. When you sign in, they’re copied to your account.</p></div>`;
+  } else {
+    top = `<section class="card profile">${avatarHtml(a.user)}<div style="min-width:0"><div style="font-weight:600">${esc(a.user.name || 'Signed in')}</div>
+        <div class="small muted" style="overflow:hidden;text-overflow:ellipsis">${esc(a.user.email)}</div></div></section>
+      ${a.error ? `<div class="error">${esc(a.error)}</div>`
+    : `<div class="ok">${ICON.check}<span>${a.syncing ? 'Syncing your cards…' : 'Cards and progress are saved to your account'}</span></div>`}
+      ${a.isAdmin ? `<section class="card stack" aria-labelledby="inv-h">
+        <div class="row" style="justify-content:space-between;align-items:baseline"><h2 id="inv-h" style="margin:0;font-size:18px">Invites</h2><span class="small muted">Only you see this</span></div>
+        <form class="row" data-submit="invite" style="flex-wrap:nowrap"><label class="sr" for="inv-email">Email to invite</label>
+          <input id="inv-email" name="email" type="email" class="text" placeholder="name@example.com" autocomplete="off" style="flex:1;min-width:0">
+          <button class="btn primary" type="submit">Invite</button></form>
+        <p class="small muted" style="margin:0">They sign in with the Google account for this email.</p>
+        <div id="inv-list" aria-live="polite"><div class="skel" style="width:70%"></div></div></section>` : ''}
+      <button class="btn block" data-act="signout">Sign out</button>`;
+  }
+
+  const id = mount(`<div class="page-head"><h1>${a.status === 'signed-in' ? 'Account' : (a.status === 'disabled' ? 'Settings' : 'Sign in')}</h1></div>
+    <div class="stack" style="gap:14px">${top}
+      <section class="card stack" aria-labelledby="set-h"><h2 id="set-h" style="margin:0;font-size:18px">Settings</h2>
+        <span class="label">Appearance</span>
+        <div class="seg" role="group" aria-label="Appearance">${[['system', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button type="button" data-act="theme" data-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div>
+        <span class="label">Reading</span>
+        <div class="seg" role="group" aria-label="Default reading mode">${[['reveal', 'Tap to reveal'], ['side', 'Side by side']].map(([v, l]) => `<button type="button" data-act="mode" data-v="${v}" aria-pressed="${state.settings.readMode === v}">${l}</button>`).join('')}</div>
+      </section>
+      <p class="small muted" style="margin:0 4px">Scripture and magazine text is loaded from churchofjesuschrist.org when you read it, © Intellectual Reserve, Inc. GSAL is a personal study tool and isn’t an official Church app.</p>
+    </div>`,
+  {
+    signin: () => sync.signIn(),
+    signout: async () => { await sync.signOutUser(); toast('Signed out. Your cards stay on this device.'); },
+    theme: (el) => { setSetting('theme', el.dataset.v); applyTheme(); renderAccount(); },
+    mode: (el) => { setSetting('readMode', el.dataset.v); renderAccount(); },
+    invite: async (form) => {
+      const btn = form.querySelector('button');
+      btn.disabled = true;
+      try { await sync.addInvite(form.email.value); form.reset(); toast('Invite added'); loadInvites(); } catch (e) { toast(e.message || 'Couldn’t add that invite'); }
+      btn.disabled = false;
+    },
+    uninvite: async (el) => {
+      try { await sync.removeInvite(el.dataset.email); toast('Invite removed'); loadInvites(); } catch { toast('Couldn’t remove that invite'); }
+    },
+  });
+
+  async function loadInvites() {
+    const box = document.getElementById('inv-list');
+    if (!box) return;
+    try {
+      const list = await sync.listInvites();
+      if (!alive(id)) return;
+      box.innerHTML = list.length ? list.map((x) => `<div class="invite-row"><span class="grow">${esc(x.email)}</span>
+        <span class="pill ${x.joinedAt ? 'on' : ''}">${x.joinedAt ? 'Joined' : 'Invited'}</span>
+        <button class="icon-btn" style="border:none;background:transparent" data-act="uninvite" data-email="${esc(x.email)}" aria-label="Remove invite for ${esc(x.email)}">${ICON.x}</button></div>`).join('')
+        : '<p class="small muted" style="margin:0">No one invited yet.</p>';
+    } catch {
+      box.innerHTML = '<div class="error">Couldn’t load invites. Check the Firestore rules have your email in them.</div>';
+    }
+  }
+  if (a.status === 'signed-in' && a.isAdmin) loadInvites();
+}
+
+// ---------------------------------------------------------------- chrome updates
+function updateBadge() {
+  const n = srs.dueQueue(liveCards(), state.settings.cardDir).length;
+  const b = document.querySelector('.tabbar .badge');
+  b.hidden = !n;
+  b.textContent = n > 99 ? '99+' : String(n);
+  b.setAttribute('aria-label', `${n} due`);
+}
+function updateAvatar() {
+  const a = sync.auth;
+  const av = document.querySelector('.account-btn .avatar');
+  const icon = document.querySelector('.account-btn .avatar-icon');
+  if (a.status === 'signed-in') {
+    av.outerHTML = avatarHtml(a.user);
+    document.querySelector('.account-btn .avatar').hidden = false;
+    icon.hidden = true;
+  } else {
+    av.hidden = true;
+    icon.hidden = false;
+  }
+}
+
+onChange((kind) => {
+  if (kind === 'card' || kind === 'cards-merged' || kind === 'settings') updateBadge();
+  if (kind === 'cards-merged' && ['cards', 'phrases'].includes(parseHash().name)) route();
+  if (kind === 'settings') applyTheme();
+});
+sync.onAuth(() => {
+  updateAvatar();
+  if (parseHash().name === 'account') renderAccount();
+});
+setInterval(updateBadge, 60 * 1000);
+
+// ---------------------------------------------------------------- start
+applyTheme();
+updateBadge();
+route();
+sync.init();
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
