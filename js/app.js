@@ -144,8 +144,11 @@ function blockHtml(p, i, mode, saved, showNumbers) {
 function readerBody(doc, mode) {
   const saved = savedSet();
   const scripture = doc.type === 'scripture';
+  const enNote = doc.enError
+    ? `<div class="error" role="alert">English isn’t showing: ${esc(doc.enError)} <button class="linkbtn" data-act="retry">Try again</button></div>`
+    : '';
   if (doc.aligned) {
-    return doc.pairs.map((p, i) => blockHtml(p, i, mode, saved, scripture)).join('');
+    return enNote + doc.pairs.map((p, i) => blockHtml(p, i, mode, saved, scripture)).join('');
   }
   // Paragraphs don't line up: Samoan in full, then the English version.
   const sm = doc.pairs.map((p, i) => blockHtml({ ...p, en: '' }, i, mode, saved, scripture)).join('');

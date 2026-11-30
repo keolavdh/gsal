@@ -39,16 +39,29 @@ export const getIssue = (path, lang) => get('issue', path, lang);
 
 /** Loads Samoan + English and pairs the blocks by id. English is optional. */
 export async function getPaired(path) {
-  const [sm, en] = await Promise.all([
+  // English is fetched separately, retried once, and any failure is reported
+  // instead of silently showing Samoan only.
+  const loadEn = async () => {
+    try { return await getContent(path, 'eng'); } catch (e1) {
+      if (e1?.status === 404) throw e1;
+      await new Promise((r) => setTimeout(r, 700));
+      return getContent(path, 'eng');
+    }
+  };
+  const [sm, enRes] = await Promise.all([
     getContent(path, 'smo'),
-    getContent(path, 'eng').catch(() => null),
+    loadEn().then((d) => ({ d }), (e) => ({ e })),
   ]);
+  const en = enRes.d || null;
+  const enError = enRes.e
+    ? (enRes.e.status === 404 ? 'This isn’t available in English on the Church website.' : (enRes.e.message || 'The English didn’t load.'))
+    : '';
   const enMap = new Map((en?.blocks || []).map((b) => [b.id, b]));
   const pairs = sm.blocks.map((b) => ({ ...b, sm: b.text, en: enMap.get(b.id)?.text || '' }));
   const matched = pairs.filter((p) => p.en).length;
   const aligned = !en || matched / Math.max(1, pairs.length) >= 0.6;
   return {
     path, type: sm.type, title: sm.title, titleEn: en?.title || '', summary: sm.summary || '',
-    pairs, aligned, enBlocks: en?.blocks || [], source: sm.source, sourceEn: en?.source || '',
+    pairs, aligned, enBlocks: en?.blocks || [], enError, source: sm.source, sourceEn: en?.source || '',
   };
 }
