@@ -33,21 +33,18 @@ async function tryFetch(url) {
 
 /** Returns { html, fromApi } for a study path like /scriptures/bofm/1-ne/1 */
 // The Church site sometimes answers without the header browsers need (seen for
-// English). When one address is blocked, try the next instead of giving up:
-//   1. the content API
-//   2. the same API with an extra harmless parameter, which is a separate
-//      cache entry on the Church's servers and may carry the header
-//   3. the normal study page
+// English). When the content API is blocked, try the normal study page before
+// giving up. If both are blocked, set PROXY_URL in config.js.
 export async function fetchStudyHtml(path, lang, { preferPage = false } = {}) {
   const api = `${BASE}/study/api/v3/language-pages/type/content?lang=${lang}&uri=${path}`;
-  const attempts = preferPage ? [] : [api, `${api}&src=gsal`];
+  const attempts = preferPage ? [] : [api];
   let blocked = null;
   for (const url of attempts) {
     try {
       const r = await tryFetch(url);
       if (r.ok) {
         const j = await r.json().catch(() => null);
-        if (j?.content?.body) return { html: j.content.body, fromApi: true };
+        if (j?.content?.body) return { html: j.content.body, fromApi: true, metaTitle: j.meta?.title || '' };
       }
       break; // answered but without usable text: go to the page
     } catch (e) {
@@ -135,8 +132,10 @@ export function parseIssue(html, issuePath) {
 /** One chapter or article in one language. */
 export async function loadContent(path, lang) {
   if (!(isScripture(path) || isArticle(path))) throw new FetchError('Unknown page', 400, 'bad');
-  const { html } = await fetchStudyHtml(path, lang);
+  const { html, metaTitle } = await fetchStudyHtml(path, lang);
   const data = isScripture(path) ? parseChapter(html) : parseArticle(html);
+  // The API gives the full title, e.g. "Mataupu Faavae ma Feagaiga 1" rather than "Vaega 1".
+  if (metaTitle && isScripture(path)) data.title = metaTitle;
   if (!data.blocks.length) throw new FetchError('Not found', 404, 'missing');
   return { path, lang, type: isScripture(path) ? 'scripture' : 'article', ...data, source: sourceUrl(path, lang) };
 }

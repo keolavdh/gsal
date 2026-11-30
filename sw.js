@@ -1,6 +1,6 @@
 // GSAL service worker: keeps the app shell available offline.
 // Chapter text is cached separately by the app itself.
-const VERSION = 'gsal-pages-v3';
+const VERSION = 'gsal-pages-v5';
 // Paths are relative to this file, so GSAL works at https://you.github.io/gsal/
 const SHELL = ['./', './index.html', './styles.css', './config.js', './firebase-config.js', './js/app.js', './js/api.js', './js/church.js',
   './js/data.js', './js/srs.js', './js/store.js', './js/sync.js',
