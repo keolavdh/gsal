@@ -10,4 +10,4 @@ export const PROXY_URL = 'https://gsal-proxy.keolavdh.workers.dev/';
 // the "Convert Samoan voice" GitHub Action (see the README), for example
 //   export const VOICE_MODEL = 'your-hf-name/gsal-voice-smo';
 // Leave empty to hide the voice option.
-export const VOICE_MODEL = '';
+export const VOICE_MODEL = 'keolavdh/gsal-voice-smo';
