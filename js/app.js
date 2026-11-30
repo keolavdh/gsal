@@ -273,8 +273,10 @@ async function renderScripture() {
       </div>
       ${modeSeg(mode)}
     </div>
+    ${voiceCalloutHtml()}
     <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`,
   {
+    ...calloutActions,
     vol: (el) => { const v = VOLUMES.find((x) => x.id === el.value); setLast('scripture', { vol: v.id, book: v.books[0][0], ch: 1 }); route(); },
     book: (el) => { setLast('scripture', { vol: vol.id, book: el.value, ch: 1 }); route(); },
     ch: (el) => { setLast('scripture', { vol: vol.id, book: book[0], ch: +el.value }); route(); },
@@ -743,6 +745,40 @@ function avatarHtml(user, cls = 'avatar') {
 }
 
 const mb = (n) => `${Math.round(n / 1e6)} MB`;
+const CALLOUT_KEY = 'gsal.voiceCallout.v1';
+const calloutDismissed = () => { try { return localStorage.getItem(CALLOUT_KEY) === 'dismissed'; } catch { return false; } };
+
+/** First-visit card on the Read screen offering the Samoan voice. */
+function voiceCalloutHtml() {
+  const v = voice.status;
+  if (!voice.configured || v.state === 'installed' || (calloutDismissed() && v.state !== 'downloading')) return '<div id="voice-callout" hidden></div>';
+  const pct = v.total ? Math.min(100, Math.round((v.loaded / v.total) * 100)) : 0;
+  const footer = v.state === 'downloading'
+    ? `<div class="stack" style="gap:6px" aria-live="polite">
+        <div class="progress" role="progressbar" aria-label="Voice download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
+        <span class="small muted">${v.total ? `Downloading… ${mb(v.loaded)} of ${mb(v.total)}.` : 'Starting download…'} You can keep reading.</span></div>`
+    : `${v.state === 'error' && v.error ? `<div class="error">${esc(v.error)}</div>` : ''}
+       <div class="row"><button type="button" class="btn primary" data-act="vcDownload">Download voice</button>
+       <button type="button" class="linkbtn" data-act="vcDismiss" style="padding:0 10px">Not now</button></div>`;
+  return `<section id="voice-callout" class="callout" aria-labelledby="vc-h">
+    ${v.state === 'downloading' ? '' : `<button type="button" class="callout-x" data-act="vcDismiss" aria-label="Close">${ICON.x}</button>`}
+    <div class="row" style="gap:12px;flex-wrap:nowrap;padding-right:32px">
+      <span class="callout-icon" aria-hidden="true">${ICON.speaker}</span>
+      <h2 id="vc-h">Hear Samoan read aloud</h2></div>
+    <p>Download the Samoan voice once, about 150 MB, so use Wi-Fi. Then tap the speaker on any word, verse or phrase. It works offline.</p>
+    <div class="callout-warn"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>
+      <span>It’s a computer voice, so some words may be pronounced wrongly. Check with a Samoan speaker when you can.</span></div>
+    ${footer}</section>`;
+}
+const calloutActions = {
+  vcDownload: () => voice.install(),
+  vcDismiss: () => {
+    try { localStorage.setItem(CALLOUT_KEY, 'dismissed'); } catch { /* ignore */ }
+    const el = document.getElementById('voice-callout');
+    if (el) el.outerHTML = voiceCalloutHtml();
+    toast('You can download the voice any time in Settings');
+  },
+};
 const voiceTry = { text: 'Ioe', say: '' };
 let voiceTryOpen = false;
 function voiceSection() {
@@ -929,10 +965,16 @@ voice.onChange((v) => {
     const sec = document.querySelector('[aria-labelledby="voice-h"]');
     if (sec) sec.outerHTML = voiceSection();
   }
+  const co = document.getElementById('voice-callout');
+  if (co && v.state === lastVoiceState) co.outerHTML = voiceCalloutHtml();
   if (v.state !== lastVoiceState) {
     lastVoiceState = v.state;
     if (v.state === 'installed') toast('Samoan voice ready');
-    if (name !== 'account') route(); // add or remove speaker buttons
+    if (name !== 'account') { // add or remove speaker buttons, keeping the reader's place
+      const y = window.scrollY;
+      route();
+      setTimeout(() => window.scrollTo(0, y), 400);
+    }
   }
   if (v.error && v.state === 'none' && name !== 'account') toast(v.error);
   refreshSpeakButtons();

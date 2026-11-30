@@ -240,3 +240,12 @@ input.text:focus { border-color: var(--primary); outline: none; }
 .phrase .speak { border-color: transparent; background: transparent; }
 .phrase .speak.on { background: var(--primary); }
 @media (prefers-reduced-motion: reduce) { .speak.busy { animation: none; } }
+
+/* ---------- Voice callout (Read screen) ---------- */
+.callout { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
+.callout h2 { margin: 0; font-size: 17px; font-weight: 700; }
+.callout p { margin: 0; font-size: 14px; line-height: 1.5; }
+.callout-icon { width: 40px; height: 40px; flex: none; border-radius: 20px; background: var(--primary-soft); color: var(--primary-soft-ink); display: inline-flex; align-items: center; justify-content: center; }
+.callout-warn { display: flex; gap: 8px; align-items: flex-start; background: var(--highlight); border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.45; }
+.callout-warn svg { flex: none; margin-top: 2px; }
+.callout-x { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; border: none; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; }
