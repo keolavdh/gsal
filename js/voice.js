@@ -1,6 +1,7 @@
 // Optional Samoan voice: Meta's MMS text-to-speech model, run on the device.
 // Nothing is downloaded until the person chooses "Download voice" in Settings.
 import { VOICE_MODEL } from '../config.js';
+import { PRONOUNCE } from '../pronounce.js';
 
 export const configured = !!VOICE_MODEL;
 const FLAG = 'gsal.voice.v1';
@@ -115,11 +116,23 @@ function friendly(e) {
   return `The voice couldn’t be loaded: ${m}`;
 }
 
+// ----- pronunciation fixes -----
+let personal = {};
+const normKey = (w) => w.normalize('NFC').toLowerCase().replace(/[\u2018\u2019\u02BB\u02BC`´]/g, "'");
+/** This person's own fixes (from Settings). They win over the shared list. */
+export function setPersonal(map) { personal = map || {}; memo.clear(); }
+export function respell(text) {
+  return String(text || '').replace(/[\p{L}\p{M}'\u2018\u2019\u02BB\u02BC-]+/gu, (w) => {
+    const k = normKey(w).replace(/^'+|'+$/g, '');
+    return personal[k] ?? PRONOUNCE[k] ?? w;
+  });
+}
+
 // ----- text preparation -----
 // The model knows lower-case Samoan letters, ā ē ī ō ū, the glottal stop (') and spaces.
 // Split at punctuation so it pauses naturally, then let the tokenizer drop the rest.
-export function chunks(text) {
-  const t = String(text || '').normalize('NFC')
+export function chunks(text, { raw = false } = {}) {
+  const t = (raw ? String(text || '') : respell(text)).normalize('NFC')
     .replace(/[‘’ʻʼ`´]/g, "'")
     .replace(/\s+/g, ' ')
     .trim();
@@ -163,7 +176,7 @@ export function stop() {
 }
 
 /** Speak Samoan text. Must be called from a tap so iPhones allow sound. */
-export async function speak(text) {
+export async function speak(text, opts = {}) {
   if (!isReady()) return;
   const ac = audioCtx(); // created inside the tap
   stop();
@@ -180,7 +193,7 @@ export async function speak(text) {
   let at = ac.currentTime + 0.05;
   let last = null;
   try {
-    for (const piece of chunks(text)) {
+    for (const piece of chunks(text, opts)) {
       if (my !== runId) return;
       const key = piece.text.toLowerCase();
       let res = memo.get(key);
@@ -215,6 +228,6 @@ export async function speak(text) {
   }
 }
 
-export function toggle(text) {
-  if (status.speaking === text) stop(); else speak(text);
+export function toggle(text, opts) {
+  if (status.speaking === text) stop(); else speak(text, opts);
 }

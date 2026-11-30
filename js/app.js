@@ -743,13 +743,30 @@ function avatarHtml(user, cls = 'avatar') {
 }
 
 const mb = (n) => `${Math.round(n / 1e6)} MB`;
+const voiceTry = { text: 'Ioe', say: '' };
+let voiceTryOpen = false;
 function voiceSection() {
   if (!voice.configured) return '';
   const v = voice.status;
   let body;
   if (v.state === 'installed') {
+    const fixes = Object.entries(state.settings.pronounce || {});
     body = `<div class="ok">${ICON.check}<span>Downloaded. Speaker buttons now appear on words, verses, flashcards and phrases.</span></div>
-      <div class="row" style="gap:10px">${speakBtn('Talofa lava')}<span class="small">Try it: <span lang="sm">Talofa lava</span></span></div>
+      <details class="tryvoice" ${voiceTryOpen ? 'open' : ''}><summary class="linkbtn">Try any text · fix a pronunciation</summary>
+        <div class="stack" style="gap:10px;margin-top:8px">
+          <label class="small" for="vt-text" style="font-weight:600">Samoan text</label>
+          <input id="vt-text" class="text" lang="sm" autocomplete="off" placeholder="e.g. Ioe" value="${esc(voiceTry.text)}">
+          <label class="small" for="vt-say" style="font-weight:600">Say it as <span class="muted" style="font-weight:400">(optional respelling)</span></label>
+          <input id="vt-say" class="text" lang="sm" autocomplete="off" placeholder="e.g. i-o-e" value="${esc(voiceTry.say)}">
+          <p class="small muted" style="margin:0">Try hyphens, spaces or long vowels (ā ē ī ō ū) until it sounds right. The voice knows a e f g h i k l m n o p r s t u v, ā ē ī ō ū, ' and -.</p>
+          <div class="row"><button type="button" class="btn small" data-act="voiceTry">${ICON.speaker} Play</button>
+            <button type="button" class="btn small primary" data-act="voiceSave">Use this for the word</button></div>
+          ${fixes.length ? `<span class="label" style="margin-top:6px">Your pronunciation fixes</span>
+            <div>${fixes.map(([w, r]) => `<div class="invite-row"><span class="grow" lang="sm">${esc(w)} → ${esc(r)}</span>
+              ${speakBtn(w)}<button class="icon-btn" style="border:none;background:transparent" data-act="voiceDel" data-w="${esc(w)}" aria-label="Remove fix for ${esc(w)}">${ICON.x}</button></div>`).join('')}</div>
+            <button type="button" class="btn small" data-act="voiceCopy" style="align-self:flex-start">Copy for pronounce.js</button>
+            <p class="small muted" style="margin:0">Fixes here apply for you, on every device you sign in on. Paste the copied lines into <code>pronounce.js</code> to fix them for everyone.</p>` : ''}
+        </div></details>
       <button class="btn small" data-act="voiceRemove" style="align-self:flex-start">Remove voice from this device</button>`;
   } else if (v.state === 'downloading') {
     const pct = v.total ? Math.min(100, Math.round((v.loaded / v.total) * 100)) : 0;
@@ -820,6 +837,34 @@ async function renderAccount() {
     signout: async () => { await sync.signOutUser(); toast('Signed out. Your cards stay on this device.'); },
     theme: (el) => { setSetting('theme', el.dataset.v); applyTheme(); renderAccount(); },
     voiceInstall: () => voice.install(),
+    voiceTry: () => {
+      voiceTryOpen = true;
+      voiceTry.text = document.getElementById('vt-text').value.trim();
+      voiceTry.say = document.getElementById('vt-say').value.trim();
+      const said = voiceTry.say || voiceTry.text;
+      if (said) voice.toggle(said, { raw: !!voiceTry.say });
+    },
+    voiceSave: () => {
+      voiceTryOpen = true;
+      const word = document.getElementById('vt-text').value.trim().toLowerCase().replace(/[\u2018\u2019\u02BB]/g, "'");
+      const say = document.getElementById('vt-say').value.trim().toLowerCase();
+      if (!word || !say || /\s/.test(word)) { toast('Type one word, and how to say it'); return; }
+      setSetting('pronounce', { ...(state.settings.pronounce || {}), [word]: say });
+      voiceTry.text = word; voiceTry.say = say;
+      toast(`“${word}” will now be said as “${say}”`);
+      renderAccount();
+    },
+    voiceDel: (el) => {
+      voiceTryOpen = true;
+      const next = { ...(state.settings.pronounce || {}) };
+      delete next[el.dataset.w];
+      setSetting('pronounce', next);
+      renderAccount();
+    },
+    voiceCopy: async () => {
+      const lines = Object.entries(state.settings.pronounce || {}).map(([w, r]) => `  '${w.replace(/'/g, "\\'")}': '${r.replace(/'/g, "\\'")}',`).join('\n');
+      try { await navigator.clipboard.writeText(lines); toast('Copied. Paste into pronounce.js'); } catch { prompt('Copy these lines into pronounce.js:', lines); }
+    },
     voiceRemove: async () => { await voice.uninstall(); toast('Samoan voice removed from this device'); },
     mode: (el) => { setSetting('readMode', el.dataset.v); renderAccount(); },
     invite: async (form) => {
@@ -875,7 +920,7 @@ function updateAvatar() {
 onChange((kind) => {
   if (kind === 'card' || kind === 'cards-merged' || kind === 'settings') updateBadge();
   if (kind === 'cards-merged' && ['cards', 'phrases'].includes(parseHash().name)) route();
-  if (kind === 'settings') applyTheme();
+  if (kind === 'settings') { applyTheme(); voice.setPersonal(state.settings.pronounce); }
 });
 let lastVoiceState = voice.status.state;
 voice.onChange((v) => {
@@ -900,6 +945,7 @@ setInterval(updateBadge, 60 * 1000);
 
 // ---------------------------------------------------------------- start
 applyTheme();
+voice.setPersonal(state.settings.pronounce);
 updateBadge();
 route();
 sync.init();

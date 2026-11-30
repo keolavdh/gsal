@@ -98,8 +98,12 @@ Good to know:
 - The voice files on Hugging Face are public, because browsers need to download them without
   signing in. Like the original, they're licensed **CC BY-NC 4.0** (non-commercial), and GSAL
   credits Meta in Settings.
-- It's a computer voice and can be wrong, especially with names and English words. GSAL says
-  so next to the download button.
+- It's a computer voice and can be wrong, especially with very short words (such as *Ioe*),
+  names and English words. GSAL says so next to the download button.
+- **Fixing a word:** in **Settings → Samoan voice → Try any text**, type the word and try
+  respellings (hyphens, spaces, long vowels) until it sounds right, then press **Use this for
+  the word**. That fixes it for you on all your devices. To fix it for everyone, press **Copy
+  for pronounce.js**, paste the lines into `pronounce.js`, and upload it.
 - Phones can clear downloaded files when storage runs low. If that happens, GSAL says so and
   offers the download again, so it never re-downloads 150 MB without asking.
 - When uploading this folder to GitHub through the website, include the hidden `.github`
@@ -147,6 +151,7 @@ Then open http://localhost:8000.
 | `sw.js`, `manifest.webmanifest` | Offline support and Add to Home Screen |
 | `optional/cloudflare-worker.js` | Only if text won't load |
 | `js/voice.js`, `js/tts-worker.js` | The optional Samoan voice |
+| `pronounce.js` | Pronunciation fixes for the voice, used for everyone |
 | `vendor/transformers.js`, `vendor/ort/` | Speech engine (Transformers.js and ONNX Runtime) |
 | `.github/workflows/convert-voice.yml`, `tools/voice/` | Converts Meta's voice for the browser |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are |
