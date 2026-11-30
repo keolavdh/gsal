@@ -229,3 +229,14 @@ input.text:focus { border-color: var(--primary); outline: none; }
 .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(20px); opacity: 0; pointer-events: none;
   background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 500; transition: opacity .2s, transform .2s; max-width: 90vw; z-index: 60; }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ---------- Voice ---------- */
+.speak { width: 40px; height: 40px; border-radius: 20px; color: var(--primary); }
+.speak.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.speak.busy { animation: pulse 1s ease-in-out infinite; }
+.verse.has-voice { grid-template-columns: 22px 1fr 40px; }
+.verse .verse-speak { width: 36px; height: 36px; border-color: transparent; background: transparent; }
+.verse .verse-speak.on { background: var(--primary); }
+.phrase .speak { border-color: transparent; background: transparent; }
+.phrase .speak.on { background: var(--primary); }
+@media (prefers-reduced-motion: reduce) { .speak.busy { animation: none; } }

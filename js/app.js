@@ -4,6 +4,7 @@ import { state, onChange, setSetting, setLast, putCard, updateCard, deleteCard, 
 import { getPaired, getIssue, ApiError } from './api.js';
 import * as srs from './srs.js';
 import * as sync from './sync.js';
+import * as voice from './voice.js';
 
 const $main = document.getElementById('main');
 const $sheet = document.getElementById('sheet');
@@ -34,6 +35,8 @@ const ICON = {
   check: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6L9 17l-5-5"/></svg>',
   x: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>',
   quiz: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
+  speaker: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>',
+  stopSq: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   edit: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
 };
 
@@ -61,9 +64,27 @@ function mount(html, actions = {}, extra = {}) {
 }
 const alive = (id) => view.id === id;
 
+/** A listen button for Samoan text; only shown once the voice is downloaded. */
+function speakBtn(text, extraClass = '') {
+  if (!voice.isReady() || !text) return '';
+  const on = voice.status.speaking === text;
+  return `<button type="button" class="icon-btn speak ${extraClass}${on ? ' on' : ''}${on && voice.status.preparing ? ' busy' : ''}" data-act="speak" data-say="${esc(text)}" aria-pressed="${on}" aria-label="${on ? 'Stop' : 'Listen'}">${on && !voice.status.preparing ? ICON.stopSq : ICON.speaker}</button>`;
+}
+function refreshSpeakButtons() {
+  document.querySelectorAll('.speak[data-say]').forEach((b) => {
+    const on = voice.status.speaking === b.dataset.say;
+    b.classList.toggle('on', on);
+    b.classList.toggle('busy', on && voice.status.preparing);
+    b.setAttribute('aria-pressed', String(on));
+    b.setAttribute('aria-label', on ? 'Stop' : 'Listen');
+    b.innerHTML = on && !voice.status.preparing ? ICON.stopSq : ICON.speaker;
+  });
+}
+
 $main.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || !$main.contains(el)) return;
+  if (el.dataset.act === 'speak') { e.preventDefault(); e.stopPropagation(); voice.toggle(el.dataset.say); return; }
   const fn = view.actions[el.dataset.act];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
@@ -137,8 +158,9 @@ function blockHtml(p, i, mode, saved, showNumbers) {
       : `<button type="button" class="btn small soft reveal" data-act="reveal" data-i="${i}">Show English</button>`)
     : '';
   const num = showNumbers && !heading ? `<span class="n" aria-label="Verse ${p.n}">${esc(p.n)}</span>` : '<span></span>';
-  return `<article class="verse${heading ? ' heading' : ''}" data-i="${i}">${heading ? '' : num}
-    <div class="body"><p class="smtext" lang="sm">${wordsHtml(p.sm, i, saved)}</p>${en}</div></article>`;
+  const say = speakBtn(p.sm, 'verse-speak');
+  return `<article class="verse${heading ? ' heading' : ''}${say ? ' has-voice' : ''}" data-i="${i}">${heading ? '' : num}
+    <div class="body"><p class="smtext" lang="sm">${wordsHtml(p.sm, i, saved)}</p>${en}</div>${say}</article>`;
 }
 
 function readerBody(doc, mode) {
@@ -400,6 +422,7 @@ function closeSheet() { if ($sheet.open) $sheet.close(); }
 $sheet.addEventListener('click', (e) => {
   if (e.target === $sheet) { closeSheet(); return; }
   const el = e.target.closest('[data-act]');
+  if (el?.dataset.act === 'speak') { e.preventDefault(); voice.toggle(el.dataset.say); return; }
   if (el && $sheet._actions?.[el.dataset.act]) { e.preventDefault(); $sheet._actions[el.dataset.act](el); }
 });
 $sheet.addEventListener('submit', (e) => {
@@ -414,7 +437,7 @@ function openWordSheet({ word, ctxSm, ctxEn, ref, existing }) {
   openSheet(`
     <form class="stack" style="gap:16px" data-form>
       <div class="row" style="justify-content:space-between;align-items:baseline">
-        <h2 id="sheet-title" lang="sm">${esc(card ? card.sm : word)}</h2>
+        <div class="row" style="gap:10px;flex-wrap:nowrap"><h2 id="sheet-title" lang="sm">${esc(card ? card.sm : word)}</h2>${speakBtn(card ? card.sm : word)}</div>
         <span class="small muted" lang="sm">${esc(card ? card.ref : ref)}</span>
       </div>
       ${enCtx ? `<div class="ctx"><span class="label">In this verse</span><p>${esc(clip(enCtx, 320))}</p></div>` : ''}
@@ -509,7 +532,7 @@ function renderCards(showAll) {
       <div style="margin-top:12px">${session.shown
     ? `<div class="grades">${srs.GRADES.map((g) => `<button type="button" class="grade ${g}" data-act="grade" data-g="${g}">${g[0].toUpperCase() + g.slice(1)}<small>${pv[g]}</small></button>`).join('')}</div>`
     : '<button type="button" class="btn primary block" data-act="flip">Show answer</button>'}</div>
-      <div class="row" style="justify-content:center;margin-top:8px"><button class="linkbtn small" data-act="edit">${ICON.edit} Edit card</button></div>`,
+      <div class="row" style="justify-content:center;margin-top:8px;gap:16px">${(!rev || session.shown) && voice.isReady() ? `<span class="row" style="gap:6px">${speakBtn(c.sm)}<span class="small muted">Listen</span></span>` : ''}<button class="linkbtn small" data-act="edit">${ICON.edit} Edit card</button></div>`,
     {
       ...common,
       dir: setDir,
@@ -690,7 +713,7 @@ function renderPhrases(catParam) {
       ${items.map(([sm, en], i) => {
     const has = saved.has(norm(sm));
     return `<div class="phrase"><div class="grow"><span class="t" lang="sm">${esc(sm)}</span><span class="e">${esc(en)}</span></div>
-          <button class="icon-btn" data-act="add" data-i="${i}" aria-label="${has ? `${esc(sm)} is in your cards` : `Add ${esc(sm)} to cards`}" ${has ? 'aria-disabled="true" style="color:var(--ok)"' : ''}>${has ? ICON.check : ICON.plus}</button></div>`;
+          ${speakBtn(sm.replace(/\s*…\s*$/, ''))}<button class="icon-btn" data-act="add" data-i="${i}" aria-label="${has ? `${esc(sm)} is in your cards` : `Add ${esc(sm)} to cards`}" ${has ? 'aria-disabled="true" style="color:var(--ok)"' : ''}>${has ? ICON.check : ICON.plus}</button></div>`;
   }).join('')}
     </div>
     <button class="btn soft block" data-act="addAll" style="margin-top:14px">${ICON.plus} Add all ${items.length} to cards</button>`,
@@ -717,6 +740,31 @@ function avatarHtml(user, cls = 'avatar') {
   if (!user) return '';
   if (user.photo) return `<span class="${cls}" style="background-image:url('${esc(user.photo)}')" aria-hidden="true"></span>`;
   return `<span class="${cls}" aria-hidden="true">${esc((user.name || user.email || '?')[0].toUpperCase())}</span>`;
+}
+
+const mb = (n) => `${Math.round(n / 1e6)} MB`;
+function voiceSection() {
+  if (!voice.configured) return '';
+  const v = voice.status;
+  let body;
+  if (v.state === 'installed') {
+    body = `<div class="ok">${ICON.check}<span>Downloaded. Speaker buttons now appear on words, verses, flashcards and phrases.</span></div>
+      <div class="row" style="gap:10px">${speakBtn('Talofa lava')}<span class="small">Try it: <span lang="sm">Talofa lava</span></span></div>
+      <button class="btn small" data-act="voiceRemove" style="align-self:flex-start">Remove voice from this device</button>`;
+  } else if (v.state === 'downloading') {
+    const pct = v.total ? Math.min(100, Math.round((v.loaded / v.total) * 100)) : 0;
+    body = `<div class="stack" style="gap:6px" aria-live="polite">
+        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Voice download"><i style="width:${pct}%"></i></div>
+        <span class="small muted">${v.total ? `Downloading… ${mb(v.loaded)} of ${mb(v.total)}` : 'Starting download…'} Keep GSAL open until it finishes.</span></div>`;
+  } else {
+    body = `<p class="small" style="margin:0">Hear Samoan words and verses read aloud. The voice runs on this device, so it also works offline.</p>
+      <p class="small muted" style="margin:0">It’s a one-time download of about 150 MB, so use Wi-Fi.</p>
+      ${v.error ? `<div class="error">${esc(v.error)}</div>` : ''}
+      <button class="btn primary" data-act="voiceInstall" style="align-self:flex-start">Download Samoan voice</button>`;
+  }
+  return `<section class="card stack" aria-labelledby="voice-h"><h2 id="voice-h" style="margin:0;font-size:18px">Samoan voice</h2>
+    ${body}
+    <p class="small muted" style="margin:0">A computer voice, so it can sometimes say things wrongly. Check with a Samoan speaker when you can. Voice by Meta’s Massively Multilingual Speech project, used under CC BY-NC 4.0.</p></section>`;
 }
 
 async function renderAccount() {
@@ -764,12 +812,15 @@ async function renderAccount() {
         <span class="label">Reading</span>
         <div class="seg" role="group" aria-label="Default reading mode">${[['reveal', 'Tap to reveal'], ['side', 'Side by side']].map(([v, l]) => `<button type="button" data-act="mode" data-v="${v}" aria-pressed="${state.settings.readMode === v}">${l}</button>`).join('')}</div>
       </section>
+      ${voiceSection()}
       <p class="small muted" style="margin:0 4px">Scripture and magazine text is loaded from churchofjesuschrist.org when you read it, © Intellectual Reserve, Inc. GSAL is a personal study tool and isn’t an official Church app.</p>
     </div>`,
   {
     signin: () => sync.signIn(),
     signout: async () => { await sync.signOutUser(); toast('Signed out. Your cards stay on this device.'); },
     theme: (el) => { setSetting('theme', el.dataset.v); applyTheme(); renderAccount(); },
+    voiceInstall: () => voice.install(),
+    voiceRemove: async () => { await voice.uninstall(); toast('Samoan voice removed from this device'); },
     mode: (el) => { setSetting('readMode', el.dataset.v); renderAccount(); },
     invite: async (form) => {
       const btn = form.querySelector('button');
@@ -825,6 +876,21 @@ onChange((kind) => {
   if (kind === 'card' || kind === 'cards-merged' || kind === 'settings') updateBadge();
   if (kind === 'cards-merged' && ['cards', 'phrases'].includes(parseHash().name)) route();
   if (kind === 'settings') applyTheme();
+});
+let lastVoiceState = voice.status.state;
+voice.onChange((v) => {
+  const name = parseHash().name;
+  if (name === 'account') {
+    const sec = document.querySelector('[aria-labelledby="voice-h"]');
+    if (sec) sec.outerHTML = voiceSection();
+  }
+  if (v.state !== lastVoiceState) {
+    lastVoiceState = v.state;
+    if (v.state === 'installed') toast('Samoan voice ready');
+    if (name !== 'account') route(); // add or remove speaker buttons
+  }
+  if (v.error && v.state === 'none' && name !== 'account') toast(v.error);
+  refreshSpeakButtons();
 });
 sync.onAuth(() => {
   updateAvatar();

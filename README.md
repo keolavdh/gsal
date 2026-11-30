@@ -67,6 +67,44 @@ Their saved cards stay on their own device.
 
 The invite list is enforced by the Firestore rules, not just hidden in the app.
 
+## 3. Add the Samoan voice (optional, about 20 minutes)
+
+GSAL can read Samoan aloud using **Meta's MMS Samoan voice** (`facebook/mms-tts-smo`),
+running on the reader's own device. Nobody downloads anything until they choose
+**Settings → Samoan voice → Download** (about 150 MB, once). After that, speaker buttons
+appear on words, verses, flashcards and phrases, and the voice works offline.
+
+The model first needs converting into a format browsers can run. A ready-made GitHub Action
+in this repository does that on GitHub's computers and uploads the result to your free
+Hugging Face account.
+
+1. **Make a Hugging Face account** at huggingface.co (free).
+2. **Create a token.** Go to your profile picture → **Settings → Access Tokens → Create new
+   token**, choose **Write**, and copy it.
+3. **Give the token to GitHub.** In your `gsal` repository, go to **Settings → Secrets and
+   variables → Actions → New repository secret**. Name it **`HF_TOKEN`**, paste the token, and save.
+4. **Run the converter.** Open the **Actions** tab, choose **Convert Samoan voice**, and press
+   **Run workflow**. For the repo name, enter **`your-hf-name/gsal-voice-smo`**, then press
+   **Run workflow**. It takes about 10–15 minutes.
+5. **Listen before switching it on.** When the run finishes, open it and download
+   **samoan-voice-samples** at the bottom. `browser-1.wav` to `browser-6.wav` are what
+   GSAL will sound like, and `original-…` are Meta's model for comparison. `samples.txt`
+   lists the sentences. Play them to a Samoan speaker.
+6. **Switch it on.** In `config.js`, set
+   `export const VOICE_MODEL = 'your-hf-name/gsal-voice-smo';` and upload `config.js`.
+   **Samoan voice** then appears in GSAL's Settings.
+
+Good to know:
+- The voice files on Hugging Face are public, because browsers need to download them without
+  signing in. Like the original, they're licensed **CC BY-NC 4.0** (non-commercial), and GSAL
+  credits Meta in Settings.
+- It's a computer voice and can be wrong, especially with names and English words. GSAL says
+  so next to the download button.
+- Phones can clear downloaded files when storage runs low. If that happens, GSAL says so and
+  offers the download again, so it never re-downloads 150 MB without asking.
+- When uploading this folder to GitHub through the website, include the hidden `.github`
+  folder (on a Mac, press Cmd+Shift+. in the file picker), or the converter won't appear.
+
 ## If text won't load
 
 Browsers only let one website read another's pages if that site allows it. If the Church
@@ -101,13 +139,16 @@ Then open http://localhost:8000.
 |---|---|
 | `index.html`, `styles.css`, `js/` | The app |
 | `js/church.js` | Fetches and reads the Church pages in the browser |
-| `config.js` | Optional `PROXY_URL` (see *If text won't load*) |
+| `config.js` | `PROXY_URL` (see *If text won't load*) and `VOICE_MODEL` (see step 3) |
 | `firebase-config.js` | Your Firebase settings (safe to publish) |
 | `firestore.rules` | Paste into Firebase: who may read and write what |
 | `img/` | GSAL logo (SVG, light and dark) and app icons |
 | `vendor/firebase.js` | Google's Firebase code, bundled so nothing else is needed |
 | `sw.js`, `manifest.webmanifest` | Offline support and Add to Home Screen |
 | `optional/cloudflare-worker.js` | Only if text won't load |
+| `js/voice.js`, `js/tts-worker.js` | The optional Samoan voice |
+| `vendor/transformers.js`, `vendor/ort/` | Speech engine (Transformers.js and ONNX Runtime) |
+| `.github/workflows/convert-voice.yml`, `tools/voice/` | Converts Meta's voice for the browser |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are |
 
 ## Good to know

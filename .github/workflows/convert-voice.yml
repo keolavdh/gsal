@@ -1,0 +1,59 @@
+# Converts Meta's Samoan voice (facebook/mms-tts-smo) so it can run inside the
+# browser, checks it speaks, saves sample recordings, and uploads it to your
+# Hugging Face account. Run it from the Actions tab → "Convert Samoan voice".
+name: Convert Samoan voice
+
+on:
+  workflow_dispatch:
+    inputs:
+      hf_repo:
+        description: 'Hugging Face repo to upload to, e.g. your-hf-name/gsal-voice-smo'
+        required: true
+      source_model:
+        description: 'Meta MMS model to convert'
+        required: true
+        default: 'facebook/mms-tts-smo'
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install conversion tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install "optimum-onnx[onnxruntime]" transformers tokenizers huggingface_hub numpy
+
+      - name: Convert to ONNX
+        run: optimum-cli export onnx --model "${{ inputs.source_model }}" --task text-to-audio export
+
+      - name: Arrange files for the browser
+        working-directory: tools/voice
+        run: python arrange.py ../../export ../../model "${{ inputs.source_model }}"
+
+      - name: Check the voice and record samples
+        working-directory: tools/voice
+        run: python check_voice.py ../../model ../../samples "${{ inputs.source_model }}"
+
+      - name: Save the sample recordings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: samoan-voice-samples
+          path: samples
+
+      - name: Upload to Hugging Face
+        working-directory: tools/voice
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python upload.py ../../model "${{ inputs.hf_repo }}"
