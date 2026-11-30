@@ -8,7 +8,7 @@
 // Deploy → Edit code → replace everything with this file → set ALLOWED_ORIGIN → Deploy.
 // Then put the worker's address in config.js as PROXY_URL.
 
-const ALLOWED_ORIGIN = 'https://YOUR-GITHUB-NAME.github.io'; // no trailing slash, no /gsal
+const ALLOWED_ORIGIN = 'https://keolavdh.github.io'; // your GitHub Pages site (no trailing slash, no /gsal)
 
 export default {
   async fetch(request, env, ctx) {

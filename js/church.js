@@ -32,18 +32,37 @@ async function tryFetch(url) {
 }
 
 /** Returns { html, fromApi } for a study path like /scriptures/bofm/1-ne/1 */
+// The Church site sometimes answers without the header browsers need (seen for
+// English). When one address is blocked, try the next instead of giving up:
+//   1. the content API
+//   2. the same API with an extra harmless parameter, which is a separate
+//      cache entry on the Church's servers and may carry the header
+//   3. the normal study page
 export async function fetchStudyHtml(path, lang, { preferPage = false } = {}) {
-  if (!preferPage) {
-    const r = await tryFetch(`${BASE}/study/api/v3/language-pages/type/content?lang=${lang}&uri=${path}`);
-    if (r.ok) {
-      const j = await r.json().catch(() => null);
-      if (j?.content?.body) return { html: j.content.body, fromApi: true };
+  const api = `${BASE}/study/api/v3/language-pages/type/content?lang=${lang}&uri=${path}`;
+  const attempts = preferPage ? [] : [api, `${api}&src=gsal`];
+  let blocked = null;
+  for (const url of attempts) {
+    try {
+      const r = await tryFetch(url);
+      if (r.ok) {
+        const j = await r.json().catch(() => null);
+        if (j?.content?.body) return { html: j.content.body, fromApi: true };
+      }
+      break; // answered but without usable text: go to the page
+    } catch (e) {
+      if (e.kind === 'offline') throw e;
+      blocked = e;
     }
   }
-  const r = await tryFetch(sourceUrl(path, lang));
-  if (r.status === 404) throw new FetchError('Not found', 404, 'missing');
-  if (!r.ok) throw new FetchError(`The Church website answered with error ${r.status}.`, r.status, 'server');
-  return { html: await r.text(), fromApi: false };
+  try {
+    const r = await tryFetch(sourceUrl(path, lang));
+    if (r.status === 404) throw new FetchError('Not found', 404, 'missing');
+    if (!r.ok) throw new FetchError(`The Church website answered with error ${r.status}.`, r.status, 'server');
+    return { html: await r.text(), fromApi: false };
+  } catch (e) {
+    throw (e.kind === 'blocked' && blocked) ? blocked : e;
+  }
 }
 
 const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
