@@ -22,12 +22,15 @@ original = sys.argv[3] if len(sys.argv) > 3 else None
 out_dir.mkdir(parents=True, exist_ok=True)
 
 SAMPLES = [
+    'Ioe',
     'Talofa lava',
     'O ā mai oe?',
     "Fa'afetai tele lava",
     'Tōfā soifua',
     "Ou te fia a'oa'o le gagana Sāmoa.",
     'O le aso lelei lenei mo le aiga atoa.',
+    "Sa matou tatalo faatasi i le taeao, ona matou savavali ai lea i le malumalu ma o matou matua, "
+    "ma sa matou faitau faatasi i le Tusi Paia i le afiafi.",
 ]
 
 rate = json.loads((model_dir / 'config.json').read_text()).get('sampling_rate', 16000)
@@ -55,7 +58,7 @@ for i, text in enumerate(SAMPLES, 1):
     rms = float(np.sqrt(np.mean(np.square(audio))))
     save(out_dir / f'browser-{i}.wav', audio)
     lines.append(f'{i}. {text}  —  {seconds:.1f}s, loudness {rms:.3f}')
-    if seconds < 0.3 or rms < 0.005:
+    if seconds < 0.1 or rms < 0.005:
         problems.append(f'Sample {i} is silent or too short.')
 
 if original:

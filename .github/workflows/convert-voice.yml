@@ -35,7 +35,8 @@ jobs:
           pip install "optimum-onnx[onnxruntime]" transformers tokenizers huggingface_hub numpy
 
       - name: Convert to ONNX
-        run: optimum-cli export onnx --model "${{ inputs.source_model }}" --task text-to-audio export
+        working-directory: tools/voice
+        run: python export.py "${{ inputs.source_model }}" ../../export
 
       - name: Arrange files for the browser
         working-directory: tools/voice
