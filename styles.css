@@ -291,4 +291,14 @@ input.text:focus { border-color: var(--primary); outline: none; }
 .bible-card p { margin: 0; font-size: 14px; line-height: 1.5; }
 .bible-card p.small { font-size: 12px; }
 .bible-open { min-height: 48px; justify-content: center; gap: 8px; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.steps li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45; }
+.step-n { flex: none; width: 22px; height: 22px; border-radius: 11px; background: var(--primary); color: var(--on-primary);
+  font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-top: 1px; }
+.ext-link { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ext-link svg { width: 15px; height: 15px; }
+.paste-box { width: 100%; box-sizing: border-box; min-height: 96px; resize: vertical; border: 1.5px dashed var(--border); border-radius: 12px;
+  background: var(--surface); color: var(--ink); padding: 12px; font: 15px/1.5 Literata, serif; }
+.paste-box:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-style: solid; }
+#paste-msg:empty { display: none; }
 .verse.en-only .body p { margin: 0; font-size: 15px; line-height: 1.55; }

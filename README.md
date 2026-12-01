@@ -219,7 +219,9 @@ Then open http://localhost:8000.
   the article shows the full Samoan, then the full English below it.
 - **The Bible.** The Church doesn't publish the Samoan Bible (O le Tusi Paia) online, and
   it isn't available to developers through API.Bible or YouVersion. Old and New Testament
-  chapters show the English with a button that opens the Samoan on Bible.com in a new tab.
-  GSAL never copies text from Bible.com: its terms don't allow it.
+  chapters show the English with a link to the chapter on Bible.com. Readers copy the
+  chapter there themselves and paste it into GSAL, which then reads it like any other
+  chapter (voice, saving words, quizzes). GSAL never fetches anything from Bible.com, and
+  pasted chapters stay on that device only (`js/pasted.js`); they aren't synced to accounts.
 - **Flashcards** use spaced repetition: Again, Hard, Good and Easy set when a card comes back.
   Each word has two cards, Samoan → English and English → Samoan, scheduled separately.

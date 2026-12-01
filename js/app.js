@@ -2,6 +2,7 @@
 import { VOLUMES, scripturePath, BIBLE_VOLS, bibleComUrl, MAGAZINES, MAGAZINE_FIRST_YEAR, MONTHS_SM, MONTHS_EN, STOPWORDS, PHRASES, SOUND_TIPS } from './data.js';
 import { state, onChange, setSetting, setLast, putCard, updateCard, deleteCard, liveCards, cardId } from './store.js';
 import { getPaired, getContent, getIssue, ApiError } from './api.js';
+import { parsePasted, getPasted, hasPasted, savePasted, removePasted } from './pasted.js';
 import * as srs from './srs.js';
 import * as sync from './sync.js';
 import * as voice from './voice.js';
@@ -322,6 +323,7 @@ async function renderScripture() {
   const mode = state.settings.readMode;
   const path = scripturePath(vol.id, book[0], ch);
   const bible = BIBLE_VOLS.has(vol.id);
+  const plain = bible && !hasPasted(path); // a Bible chapter with no pasted Samoan yet
   const volOpts = VOLUMES.map((v) => `<option value="${v.id}" ${v.id === vol.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
   const bookOpts = vol.books.map((b) => `<option value="${b[0]}" ${b[0] === book[0] ? 'selected' : ''}>${esc(b[1])}</option>`).join('');
   const chOpts = Array.from({ length: book[2] }, (_, i) => `<option value="${i + 1}" ${i + 1 === ch ? 'selected' : ''}>${i + 1}</option>`).join('');
@@ -339,9 +341,9 @@ async function renderScripture() {
         <div class="chapter-title"><h1 id="ch-title" lang="sm">…</h1><p>${esc(book[1])} ${ch} · ${esc(vol.name)}</p></div>
         <button class="icon-btn" data-act="next" aria-label="Next chapter">${ICON.next}</button>
       </div>
-      ${bible ? '' : modeSeg(mode)}
+      ${plain ? '' : modeSeg(mode)}
     </div>
-    ${bible ? '' : voiceCalloutHtml()}
+    ${plain ? '' : voiceCalloutHtml()}
     <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`,
   {
     ...calloutActions,
@@ -354,19 +356,23 @@ async function renderScripture() {
     mode: (el) => { setSetting('readMode', el.dataset.v); route(); },
   });
 
-  if (bible) return renderBibleChapter(id, path, vol, book, ch);
+  if (plain) return renderBibleChapter(id, path, vol, book, ch);
 
   try {
-    const doc = await getPaired(path);
+    const doc = bible ? await getBibleDoc(path, book, ch) : await getPaired(path);
     if (!alive(id)) return;
     current = doc;
     setLast('quizSource', { path, title: doc.title });
     document.getElementById('ch-title').textContent = doc.title || `${book[1]} ${ch}`;
     Object.assign(view.actions, readerActions(doc), {
       vol: view.actions.vol, book: view.actions.book, ch: view.actions.ch, prev: view.actions.prev, next: view.actions.next,
+      repaste: () => { removePasted(path); route(); },
     });
+    if (doc.pasted) document.querySelector('.chapter-title p').textContent = `${book[1]} ${ch} · ${vol.name}`;
     document.getElementById('reader').innerHTML = `
-      ${mode === 'reveal' && doc.aligned ? '<div class="row" style="justify-content:space-between"><span class="small muted">Tap any Samoan word to save it.</span><button class="linkbtn small" data-act="revealAll">Show all English</button></div>' : '<p class="small muted" style="margin:0">Tap any Samoan word to save it.</p>'}
+      ${doc.pasted ? `<p class="small muted" style="margin:0">Pasted from <i lang="sm">O le Tusi Paia</i>. Tap any Samoan word to save it.</p>
+        <div class="row" style="justify-content:space-between"><button class="linkbtn small" data-act="repaste">Paste again</button>${mode === 'reveal' ? '<button class="linkbtn small" data-act="revealAll">Show all English</button>' : ''}</div>`
+        : mode === 'reveal' && doc.aligned ? '<div class="row" style="justify-content:space-between"><span class="small muted">Tap any Samoan word to save it.</span><button class="linkbtn small" data-act="revealAll">Show all English</button></div>' : '<p class="small muted" style="margin:0">Tap any Samoan word to save it.</p>'}
       ${doc.summary ? `<p class="summary" lang="sm">${esc(doc.summary)}</p>` : ''}
       ${readerBody(doc, mode)}
       <div class="reader-foot">
@@ -375,7 +381,9 @@ async function renderScripture() {
           <button class="btn small" data-act="prev">${ICON.prev} Previous</button>
           <button class="btn small" data-act="next">Next ${ICON.next}</button>
         </div>
-        <p class="source">Text from <a href="${esc(doc.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>. © Intellectual Reserve, Inc.</p>
+        ${doc.pasted
+          ? `<p class="source">Samoan pasted from <a href="${esc(doc.source)}" target="_blank" rel="noopener">Bible.com</a>: ${esc(doc.copyright || 'O le Tusi Paia © Bible Society of the South Pacific.')} It stays on this device. English from <a href="${esc(doc.sourceEn)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>, © Intellectual Reserve, Inc.</p>`
+          : `<p class="source">Text from <a href="${esc(doc.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>. © Intellectual Reserve, Inc.</p>`}
       </div>`;
   } catch (err) {
     if (!alive(id)) return;
@@ -384,29 +392,47 @@ async function renderScripture() {
   }
 }
 
-// Old and New Testament: the Church doesn't publish the Samoan Bible online, so
-// show the English here and link to O le Tusi Paia on Bible.com.
+// Old and New Testament: the Church doesn't publish the Samoan Bible online.
+// The reader opens the chapter on Bible.com, copies it and pastes it here; GSAL
+// then reads it like any other chapter. Until then, show the English.
 async function renderBibleChapter(id, path, vol, book, ch) {
   const url = bibleComUrl(book[0], ch);
-  const title = `${book[1]} ${ch}`;
   const h1 = document.getElementById('ch-title');
-  h1.textContent = title;
+  h1.textContent = `${book[1]} ${ch}`;
   h1.removeAttribute('lang');
   document.querySelector('.chapter-title p').textContent = vol.name;
-  const card = `<section class="bible-card">
-      <h2>${ICON.book} Read this chapter in Samoan</h2>
-      <p>The Church doesn’t publish the Samoan Bible online, so GSAL can’t show it here. Read <i lang="sm">O le Tusi Paia</i> on Bible.com, with the English below to compare.</p>
-      <a class="btn primary bible-open" href="${esc(url)}" target="_blank" rel="noopener">Open in Samoan on Bible.com ${ICON.ext}</a>
-      <p class="small muted">Opens in a new tab. Saving words and quizzes aren’t available for Bible chapters.</p>
+  const step = (n, html) => `<li><span class="step-n" aria-hidden="true">${n}</span><span>${html}</span></li>`;
+  const card = `<section class="bible-card" aria-labelledby="paste-h">
+      <h2 id="paste-h">${ICON.book} Read and listen in Samoan</h2>
+      <ol class="steps">
+        ${step(1, `Open the chapter on Bible.com. <a class="ext-link" href="${esc(url)}" target="_blank" rel="noopener">Open ${esc(book[1])} ${ch} ${ICON.ext}</a>`)}
+        ${step(2, 'Select all (or just the verses you want) and copy.')}
+        ${step(3, 'Paste it here.')}
+      </ol>
+      <label class="sr" for="paste-box">Samoan text from Bible.com</label>
+      <textarea id="paste-box" class="paste-box" lang="sm" rows="4" placeholder="Paste the Samoan from Bible.com…"></textarea>
+      <div id="paste-msg" role="alert"></div>
+      <button class="btn primary bible-open" data-act="readPaste">Read with GSAL</button>
+      <p class="small muted">What you paste stays on this device. GSAL doesn’t copy anything from Bible.com itself.</p>
     </section>`;
   const reader = document.getElementById('reader');
+  view.actions.readPaste = () => {
+    const box = document.getElementById('paste-box');
+    const msg = document.getElementById('paste-msg');
+    const r = parsePasted(box.value || '');
+    const fail = (t) => { msg.innerHTML = `<div class="error">${t}</div>`; box.focus(); };
+    if (!r.verses.length) return fail('GSAL couldn’t find any verses in that. On Bible.com, select the chapter text (verse numbers included) and copy it again.');
+    if (r.chapter && r.chapter !== ch) return fail(`That looks like chapter ${r.chapter}, but this is ${esc(book[1])} ${ch}. Open ${esc(book[1])} ${ch} on Bible.com and copy it again.`);
+    if (!savePasted(path, { verses: r.verses, title: r.title || `${book[1]} ${ch}`, copyright: r.copyright })) return fail('This device is out of storage space for pasted chapters.');
+    route();
+  };
   reader.innerHTML = `${card}<span class="label">English · churchofjesuschrist.org</span>${skeleton(3)}`;
   try {
     const en = await getContent(path, 'eng');
     if (!alive(id)) return;
     current = null;
-    reader.innerHTML = `${card}
-      <span class="label">English · churchofjesuschrist.org</span>
+    reader.querySelectorAll('.card[aria-hidden]').forEach((el) => el.remove());
+    reader.insertAdjacentHTML('beforeend', `
       ${en.blocks.map((b) => `<article class="verse en-only"><span class="n" aria-label="Verse ${esc(b.n)}">${esc(b.n)}</span><div class="body"><p>${esc(b.text)}</p></div></article>`).join('')}
       <div class="reader-foot">
         <div class="row" style="justify-content:space-between">
@@ -414,11 +440,35 @@ async function renderBibleChapter(id, path, vol, book, ch) {
           <button class="btn small" data-act="next">Next ${ICON.next}</button>
         </div>
         <p class="source">English from <a href="${esc(en.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>, © Intellectual Reserve, Inc. Samoan on Bible.com: <i lang="sm">O le Tusi Paia</i>, © Bible Society of the South Pacific.</p>
-      </div>`;
+      </div>`);
   } catch (err) {
     if (!alive(id)) return;
-    reader.innerHTML = `${card}${errorHtml(err).replace('This isn’t available in Samoan', 'This isn’t available in English')}`;
+    reader.querySelectorAll('.card[aria-hidden]').forEach((el) => el.remove());
+    reader.insertAdjacentHTML('beforeend', errorHtml(err).replace('This isn’t available in Samoan', 'This isn’t available in English'));
   }
+}
+
+/** A pasted Bible chapter, paired with the Church's English by verse number. */
+async function getBibleDoc(path, book, ch) {
+  const p = getPasted(path);
+  if (!p) throw new ApiError('Not pasted', 404, 'missing');
+  let en = null;
+  let enError = '';
+  try { en = await getContent(path, 'eng'); } catch (e) {
+    enError = e?.status === 404 ? 'This isn’t available in English on the Church website.' : (e?.message || 'The English didn’t load.');
+  }
+  const enByN = new Map((en?.blocks || []).map((b) => [String(b.n), b.text]));
+  const pairs = [];
+  for (const v of p.verses) {
+    if (v.heading) pairs.push({ id: `h${v.n}`, kind: 'heading', sm: v.heading, en: '' });
+    pairs.push({ id: `p${v.n}`, n: v.n, sm: v.text, en: enByN.get(String(v.n)) || '' });
+  }
+  const [vol, slug, c] = path.split('/').slice(2);
+  return {
+    path, type: 'scripture', title: p.title, titleEn: en?.title || '', summary: '', pairs, aligned: true,
+    enBlocks: en?.blocks || [], enError, pasted: true, copyright: p.copyright,
+    source: bibleComUrl(slug || book?.[0], +(c || ch)), sourceEn: en?.source || '',
+  };
 }
 
 // ---------------------------------------------------------------- magazines
@@ -733,8 +783,9 @@ async function renderQuiz() {
     <button type="button" data-act="type" data-v="gap" aria-pressed="${type === 'gap'}">Fill the gap</button>
     <button type="button" data-act="type" data-v="match" aria-pressed="${type === 'match'}">Match the meaning</button></div>`;
   const lastSrc = state.last.quizSource;
-  // Bible chapters have no Samoan text in GSAL, so they can't be quizzed.
-  const src = lastSrc && !/^\/scriptures\/(ot|nt)\//.test(lastSrc.path || '') ? lastSrc : null;
+  // A Bible chapter can only be quizzed once its Samoan has been pasted in.
+  const isBible = (q) => /^\/scriptures\/(ot|nt)\//.test(q?.path || '');
+  const src = lastSrc && (!isBible(lastSrc) || hasPasted(lastSrc.path)) ? lastSrc : null;
   const baseActions = { type: (el) => { setSetting('quizType', el.dataset.v); renderQuiz(); }, retry: () => renderQuiz() };
   if (!src) {
     mount(`<div class="page-head"><h1>Quiz</h1></div>${seg}<div class="empty"><h2>Open something to read first</h2>
@@ -744,7 +795,7 @@ async function renderQuiz() {
   const id = mount(`<div class="page-head"><h1>Quiz</h1><span class="meta" lang="sm">${esc(src.title || '')}</span></div>${seg}<div id="quiz" class="stack">${skeleton(2)}</div>`, baseActions);
   let doc = current?.path === src.path ? current : null;
   if (!doc) {
-    try { doc = await getPaired(src.path); } catch (err) {
+    try { doc = isBible(src) ? await getBibleDoc(src.path) : await getPaired(src.path); } catch (err) {
       if (alive(id)) document.getElementById('quiz').innerHTML = errorHtml(err);
       return;
     }

@@ -1,10 +1,16 @@
 // GSAL's version. Raise it with every release you upload:
 //   1.3.0 → 1.3.1 for fixes, → 1.4.0 for new features, → 2.0.0 for big changes.
 // Phones that have GSAL open will offer to reload when this changes.
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 
 // Shown under Settings → What's new (newest first).
 export const CHANGES = [
+  {
+    version: '1.6.0', date: '2 December 2026', items: [
+      'Read and listen to the Samoan Bible: open an Old or New Testament chapter on Bible.com, copy it and paste it into GSAL. It then works like any other chapter, with the voice, follow-along, saving words and quizzes.',
+      'Pasted chapters stay on your device, ready for next time. “Paste again” replaces one.',
+    ],
+  },
   {
     version: '1.5.0', date: '2 December 2026', items: [
       'Old and New Testament chapters show the English with an “Open in Samoan on Bible.com” button, because the Church doesn’t publish the Samoan Bible online.',
