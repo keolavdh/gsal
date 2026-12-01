@@ -1,9 +1,11 @@
 // GSAL service worker: keeps the app shell available offline.
 // Chapter text is cached separately by the app itself.
-const VERSION = 'gsal-pages-v8';
+// The version comes from the registration (sw.js?v=1.3.0, from version.js), so a new
+// version always gets a fresh cache.
+const VERSION = 'gsal-' + (new URL(self.location.href).searchParams.get('v') || 'dev');
 // Paths are relative to this file, so GSAL works at https://you.github.io/gsal/
 const SHELL = ['./', './index.html', './styles.css', './config.js', './pronounce.js', './firebase-config.js', './js/app.js', './js/api.js', './js/church.js',
-  './js/data.js', './js/srs.js', './js/store.js', './js/sync.js', './js/voice.js', './js/tts-worker.js',
+  './js/data.js', './js/srs.js', './js/store.js', './js/sync.js', './js/voice.js', './js/tts-worker.js', './js/words.js', './js/usage.js', './version.js',
   './img/gsal-mark-light.svg', './img/gsal-mark-dark.svg', './img/gsal-logo-light.svg', './img/gsal-logo-dark.svg'];
 
 self.addEventListener('install', (e) => {
@@ -19,8 +21,11 @@ self.addEventListener('fetch', (e) => {
   // The 14 MB speech engine is cached by the voice itself, only once it's downloaded.
   if (url.pathname.includes('/vendor/ort/')) return;
   // Network first so updates show straight away; fall back to the cache offline.
+  // Network first, checking with the server each time (cache: 'no-cache'), so
+  // updates show straight away; fall back to the saved copy offline.
+  const fresh = new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' });
   e.respondWith(
-    fetch(e.request).then((r) => {
+    fetch(fresh).then((r) => {
       if (r.ok) { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
       return r;
     }).catch(() => caches.match(e.request).then((r) => r || caches.match('./index.html'))),

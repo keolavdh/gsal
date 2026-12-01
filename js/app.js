@@ -5,6 +5,9 @@ import { getPaired, getIssue, ApiError } from './api.js';
 import * as srs from './srs.js';
 import * as sync from './sync.js';
 import * as voice from './voice.js';
+import { WORD_RE, cleanWord } from './words.js';
+import { APP_VERSION, CHANGES } from '../version.js';
+import * as usage from './usage.js';
 
 const $main = document.getElementById('main');
 const $sheet = document.getElementById('sheet');
@@ -12,8 +15,6 @@ const $toast = document.getElementById('toast');
 
 // ---------------------------------------------------------------- helpers
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const WORD_RE = /[\p{L}\p{M}'ʻ’]+/gu;
-const cleanWord = (w) => w.replace(/^[‘’']+/, '').replace(/[’'ʻ]+$/, '');
 const norm = (w) => cleanWord(w).toLowerCase().normalize('NFC');
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -64,6 +65,62 @@ function mount(html, actions = {}, extra = {}) {
 }
 const alive = (id) => view.id === id;
 
+// ---------------------------------------------------------------- follow-along
+// While a verse is read aloud, shade the phrase being read and highlight the word.
+let followEl = null;
+let followRaf = 0;
+let lastPiece = -1;
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+function clearFollow() {
+  cancelAnimationFrame(followRaf);
+  document.querySelectorAll('.w.ph, .w.cur').forEach((b) => b.classList.remove('ph', 'cur'));
+  followEl = null;
+  lastPiece = -1;
+}
+function startFollow(verseEl) {
+  clearFollow();
+  if (!verseEl) return;
+  followEl = verseEl;
+  followRaf = requestAnimationFrame(followTick);
+}
+function followTick() {
+  const v = voice.status;
+  if (!followEl || !followEl.isConnected || (!v.speaking && !v.preparing)) { clearFollow(); return; }
+  const t = voice.clock();
+  const plan = v.plan;
+  let pi = -1;
+  for (let k = 0; k < plan.length; k++) if (t >= plan[k].start - 0.01 && t < (plan[k + 1]?.start ?? plan[k].end + 0.4)) { pi = k; break; }
+  const buttons = followEl.querySelectorAll('.w[data-wi]');
+  const byWi = (wi) => buttons[wi];
+  buttons.forEach((b) => b.classList.remove('ph', 'cur'));
+  if (pi >= 0) {
+    const piece = plan[pi];
+    piece.words.forEach((w) => byWi(w.wi)?.classList.add('ph'));
+    const w = piece.words.find((x) => t >= x.start && t < x.end) || (t >= piece.end ? piece.words[piece.words.length - 1] : null);
+    const cur = w && byWi(w.wi);
+    cur?.classList.add('cur');
+    if (cur && pi !== lastPiece) {
+      lastPiece = pi;
+      const r = cur.getBoundingClientRect();
+      if (r.top < 80 || r.bottom > window.innerHeight - 96) {
+        cur.scrollIntoView({ block: 'center', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      }
+    }
+  }
+  followRaf = requestAnimationFrame(followTick);
+}
+
+// "Preparing the voice…" note, while the voice loads or a long first piece is made.
+const $pill = document.getElementById('voice-pill');
+let pillTimer = 0;
+function updatePill() {
+  const v = voice.status;
+  clearTimeout(pillTimer);
+  if (!v.preparing) { $pill.classList.remove('show'); return; }
+  if (v.warm !== 'ready') { $pill.classList.add('show'); return; }
+  pillTimer = setTimeout(() => { if (voice.status.preparing) $pill.classList.add('show'); }, 1200);
+}
+
 /** A listen button for Samoan text; only shown once the voice is downloaded. */
 function speakBtn(text, extraClass = '') {
   if (!voice.isReady() || !text) return '';
@@ -84,7 +141,13 @@ function refreshSpeakButtons() {
 $main.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el || !$main.contains(el)) return;
-  if (el.dataset.act === 'speak') { e.preventDefault(); e.stopPropagation(); voice.toggle(el.dataset.say); return; }
+  if (el.dataset.act === 'speak') {
+    e.preventDefault(); e.stopPropagation();
+    const wasOn = voice.status.speaking === el.dataset.say;
+    voice.toggle(el.dataset.say);
+    if (!wasOn) startFollow(el.closest('.verse'));
+    return;
+  }
   const fn = view.actions[el.dataset.act];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
@@ -123,6 +186,7 @@ function route() {
     case 'quiz': return renderQuiz();
     case 'phrases': return renderPhrases(q.get('c'));
     case 'account': return renderAccount();
+    case 'usage': return renderUsage();
     default: return renderScripture();
   }
 }
@@ -136,6 +200,7 @@ function savedSet() {
 function wordsHtml(text, i, saved) {
   let out = '';
   let last = 0;
+  let wi = 0;
   for (const m of text.matchAll(WORD_RE)) {
     const raw = m[0];
     const w = cleanWord(raw);
@@ -144,7 +209,7 @@ function wordsHtml(text, i, saved) {
     const lead = raw.slice(0, raw.indexOf(w));
     const trail = raw.slice(raw.indexOf(w) + w.length);
     const cls = saved.has(norm(w)) ? 'w saved' : 'w';
-    out += `${esc(lead)}<button type="button" class="${cls}" data-act="word" data-i="${i}" data-w="${esc(w)}">${esc(w)}</button>${esc(trail)}`;
+    out += `${esc(lead)}<button type="button" class="${cls}" data-act="word" data-i="${i}" data-wi="${wi++}" data-w="${esc(w)}">${esc(w)}</button>${esc(trail)}`;
     last = m.index + raw.length;
   }
   return out + esc(text.slice(last));
@@ -787,7 +852,17 @@ function voiceSection() {
   let body;
   if (v.state === 'installed') {
     const fixes = Object.entries(state.settings.pronounce || {});
+    const warmOn = state.settings.voiceWarm !== false;
+    const chip = v.warm === 'ready' ? ['on', 'Voice ready'] : v.warm === 'warming' ? ['', 'Getting ready…'] : ['', warmOn ? 'Getting ready soon' : 'Loads on your first tap'];
     body = `<div class="ok">${ICON.check}<span>Downloaded. Speaker buttons now appear on words, verses, flashcards and phrases.</span></div>
+      <div class="row" style="flex-wrap:nowrap;align-items:flex-start;gap:12px">
+        <div style="flex:1;display:flex;flex-direction:column;gap:4px">
+          <span id="warm-l" style="font-weight:600">Get the voice ready when GSAL opens</span>
+          <span class="small muted">Your first tap plays much sooner. Uses about 150 MB of memory while GSAL is open.</span>
+          <span class="pill ${chip[0]}" style="align-self:flex-start;margin-top:4px">${chip[1]}</span>
+        </div>
+        <button type="button" class="switch" role="switch" aria-checked="${warmOn}" aria-labelledby="warm-l" data-act="voiceWarm"><span></span></button>
+      </div>
       <details class="tryvoice" ${voiceTryOpen ? 'open' : ''}><summary class="linkbtn">Try any text · fix a pronunciation</summary>
         <div class="stack" style="gap:10px;margin-top:8px">
           <label class="small" for="vt-text" style="font-weight:600">Samoan text</label>
@@ -866,13 +941,24 @@ async function renderAccount() {
         <div class="seg" role="group" aria-label="Default reading mode">${[['reveal', 'Tap to reveal'], ['side', 'Side by side']].map(([v, l]) => `<button type="button" data-act="mode" data-v="${v}" aria-pressed="${state.settings.readMode === v}">${l}</button>`).join('')}</div>
       </section>
       ${voiceSection()}
+      ${usage.enabled ? `<p class="small muted" style="margin:0 4px">The app keeps count when it is accessed and from where. No personal information is recorded.</p>` : ''}
+      ${usage.enabled && (a.isAdmin || usage.savedKey()) ? `<a class="btn" href="#/usage" style="align-self:flex-start">Usage · only you</a>` : ''}
       <p class="small muted" style="margin:0 4px">Scripture and magazine text is loaded from churchofjesuschrist.org when you read it, © Intellectual Reserve, Inc. GSAL is a personal study tool and isn’t an official Church app.</p>
+      <details class="card version"><summary class="row" style="justify-content:space-between;min-height:32px;cursor:pointer"><span><b>GSAL ${esc(APP_VERSION)}</b></span><span class="linkbtn small" style="padding:0">What’s new</span></summary>
+        <div class="stack" style="gap:14px;margin-top:10px">${CHANGES.map((c) => `<div><div class="small"><b>${esc(c.version)}</b> <span class="muted">· ${esc(c.date)}</span></div>
+          <ul class="small" style="margin:4px 0 0;padding-left:18px;line-height:1.55">${c.items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('')}</div></details>
     </div>`,
   {
     signin: () => sync.signIn(),
     signout: async () => { await sync.signOutUser(); toast('Signed out. Your cards stay on this device.'); },
     theme: (el) => { setSetting('theme', el.dataset.v); applyTheme(); renderAccount(); },
     voiceInstall: () => voice.install(),
+    voiceWarm: () => {
+      const on = state.settings.voiceWarm === false;
+      setSetting('voiceWarm', on);
+      if (on) voice.warm();
+      renderAccount();
+    },
     voiceTry: () => {
       voiceTryOpen = true;
       voiceTry.text = document.getElementById('vt-text').value.trim();
@@ -931,6 +1017,108 @@ async function renderAccount() {
   if (a.status === 'signed-in' && a.isAdmin) loadInvites();
 }
 
+// ---------------------------------------------------------------- usage (owner only)
+let usagePeriod = 7;
+const regionName = (() => {
+  let dn = null;
+  try { dn = new Intl.DisplayNames(['en'], { type: 'region' }); } catch { /* older browsers */ }
+  return (code) => (code === 'XX' ? 'Unknown' : (dn?.of(code) || code));
+})();
+
+function usageRows(list, nameOf) {
+  const max = Math.max(1, ...list.map((r) => Number(r.n)));
+  return list.map((r) => `<div class="urow"><span>${esc(nameOf(r))}</span>
+    <span class="ubar"><i style="width:${Math.round((Number(r.n) / max) * 100)}%"></i></span><b>${Number(r.n).toLocaleString()}</b></div>`).join('')
+    || '<p class="small muted" style="margin:0">Nothing yet.</p>';
+}
+
+async function renderUsage() {
+  const back = '<a href="#/account" class="row" style="min-height:44px;font-weight:600">' + ICON.prev + 'Settings</a>';
+  if (!usage.enabled) {
+    mount(`${back}<div class="page-head"><h1>Usage</h1></div><div class="empty"><h2>Counting isn’t set up</h2>
+      <p>Usage counts are kept by your Cloudflare Worker. Set <code>PROXY_URL</code> in <code>config.js</code> first.</p></div>`);
+    return;
+  }
+  const key = usage.savedKey();
+  if (!key) {
+    mount(`${back}<div class="page-head"><h1>Usage</h1></div>
+      <form class="card stack" data-submit="unlock" style="gap:12px">
+        <h2 style="margin:0;font-size:18px">Only you can see this</h2>
+        <p class="small muted" style="margin:0">Enter the stats key you set in your Cloudflare Worker (STATS_KEY). GSAL remembers it on this device.</p>
+        <label for="stats-key" style="font-weight:600;font-size:14px">Stats key</label>
+        <input id="stats-key" name="key" type="password" class="text" autocomplete="current-password" required>
+        <div id="usage-err"></div>
+        <button class="btn primary" type="submit">Show usage</button>
+      </form>`, {
+      unlock: async (form) => {
+        const k = form.key.value.trim();
+        const btn = form.querySelector('button');
+        btn.disabled = true;
+        try {
+          await usage.fetchStats(k, 7);
+          usage.saveKey(k);
+          renderUsage();
+        } catch (e) {
+          btn.disabled = false;
+          document.getElementById('usage-err').innerHTML = `<div class="error">${esc(e.message)}</div>`;
+        }
+      },
+    });
+    return;
+  }
+
+  const periods = [[7, '7 days'], [30, '30 days'], [365, '12 months']];
+  const id = mount(`${back}<div class="page-head"><h1>Usage</h1></div>
+    <div class="seg" role="group" aria-label="Period" style="margin-bottom:12px">${periods.map(([v, l]) => `<button type="button" data-act="period" data-v="${v}" aria-pressed="${v === usagePeriod}">${l}</button>`).join('')}</div>
+    <div id="usage-body" class="stack" aria-live="polite">${skeleton(2)}</div>
+    <button class="linkbtn small" data-act="forget" style="margin-top:8px">Forget the stats key on this device</button>`, {
+    period: (el) => { usagePeriod = +el.dataset.v; renderUsage(); },
+    forget: () => { usage.saveKey(''); toast('Stats key removed from this device'); renderUsage(); },
+    retry: () => renderUsage(),
+  });
+
+  let d;
+  try {
+    d = await usage.fetchStats(key, usagePeriod);
+  } catch (e) {
+    if (!alive(id)) return;
+    if (e.status === 401) { usage.saveKey(''); toast('That stats key no longer works'); renderUsage(); return; }
+    document.getElementById('usage-body').innerHTML = `<div class="error" role="alert">${esc(e.message)} <button class="linkbtn" data-act="retry">Try again</button></div>`;
+    return;
+  }
+  if (!alive(id)) return;
+
+  // Fill in days with no opens, then group by month for the 12-month view.
+  const counts = new Map(d.byDay.map((r) => [r.day, Number(r.n)]));
+  const days = [];
+  for (let t = Date.parse(`${d.since}T12:00:00Z`), k = 0; k < d.days; k++, t += 86400000) {
+    const day = new Date(t).toISOString().slice(0, 10);
+    days.push({ key: day, n: counts.get(day) || 0 });
+  }
+  let bars = days;
+  if (usagePeriod === 365) {
+    const months = new Map();
+    for (const x of days) months.set(x.key.slice(0, 7), (months.get(x.key.slice(0, 7)) || 0) + x.n);
+    bars = [...months].map(([key, n]) => ({ key, n }));
+  }
+  const max = Math.max(1, ...bars.map((b) => b.n));
+  const fmt = (k) => new Date(`${k.length === 7 ? `${k}-01` : k}T12:00:00Z`).toLocaleDateString('en-AU', k.length === 7 ? { month: 'short', year: 'numeric', timeZone: 'UTC' } : { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+  document.getElementById('usage-body').innerHTML = `
+    <div class="utiles">
+      <div class="card"><span class="label">Times GSAL opened</span><span class="unum">${Number(d.total).toLocaleString()}</span></div>
+      <div class="card"><span class="label">Countries</span><span class="unum">${d.byCountry.length}</span></div>
+    </div>
+    <section class="card stack" style="gap:8px" aria-label="${usagePeriod === 365 ? 'Opens per month' : 'Opens per day'}">
+      <span style="font-weight:600;font-size:14px">${usagePeriod === 365 ? 'Opens per month' : 'Opens per day'}</span>
+      <div class="uchart">${bars.map((b, k) => `<i title="${esc(fmt(b.key))}: ${b.n}" style="height:${Math.max(3, Math.round((b.n / max) * 100))}%"${k === bars.length - 1 ? ' class="now"' : ''}></i>`).join('')}</div>
+      <div class="row small muted" style="justify-content:space-between"><span>${esc(fmt(bars[0].key))}</span><span>${usagePeriod === 365 ? 'This month' : 'Today'}</span></div>
+    </section>
+    <section class="card stack" style="gap:10px"><span style="font-weight:600;font-size:14px">Where</span>${usageRows(d.byCountry, (r) => regionName(r.country))}</section>
+    <section class="card stack" style="gap:10px"><span style="font-weight:600;font-size:14px">Browsers</span>${usageRows(d.byBrowser, (r) => r.browser)}</section>
+    <p class="small muted" style="margin:0 2px">Only the day, the country and the browser name are counted each time GSAL opens, at most once an hour per device. No names, accounts, devices or addresses are stored. Days follow ${esc(d.timeZone || 'the Worker’s')} time.</p>`;
+}
+
 // ---------------------------------------------------------------- chrome updates
 function updateBadge() {
   const n = srs.dueQueue(liveCards(), state.settings.cardDir).length;
@@ -978,6 +1166,8 @@ voice.onChange((v) => {
   }
   if (v.error && v.state === 'none' && name !== 'account') toast(v.error);
   refreshSpeakButtons();
+  updatePill();
+  if (!v.speaking && !v.preparing) clearFollow();
 });
 sync.onAuth(() => {
   updateAvatar();
@@ -991,6 +1181,44 @@ voice.setPersonal(state.settings.pronounce);
 updateBadge();
 route();
 sync.init();
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+usage.countOpen();
+// Get the voice ready in the background, so the first tap plays sooner.
+if (voice.isReady() && state.settings.voiceWarm !== false) {
+  const go = () => voice.warm();
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 4000 }); else setTimeout(go, 2500);
 }
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register(`./sw.js?v=${encodeURIComponent(APP_VERSION)}`).catch(() => {});
+}
+
+// ---------------------------------------------------------------- updates
+// Compare this copy's version with the one on the website, and offer a reload.
+const $update = document.getElementById('update-bar');
+let updateShown = false;
+async function checkForUpdate() {
+  if (updateShown || !navigator.onLine) return;
+  try {
+    const r = await fetch(`./version.js?check=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const latest = (await r.text()).match(/APP_VERSION\s*=\s*['"]([^'"]+)['"]/)?.[1];
+    if (latest && latest !== APP_VERSION) {
+      updateShown = true;
+      $update.querySelector('.msg').textContent = `GSAL ${latest} is ready.`;
+      $update.hidden = false;
+    }
+  } catch { /* offline or blocked: try again later */ }
+}
+$update.querySelector('button').addEventListener('click', async () => {
+  $update.querySelector('button').disabled = true;
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    if ('caches' in window) {
+      for (const k of await caches.keys()) if (k.startsWith('gsal-')) await caches.delete(k);
+    }
+  } catch { /* reload anyway */ }
+  location.reload();
+});
+setTimeout(checkForUpdate, 5000);
+setInterval(checkForUpdate, 30 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });

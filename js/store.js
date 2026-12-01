@@ -5,9 +5,9 @@ const listeners = new Set();
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return { cards: s.cards || {}, settings: { readMode: 'reveal', cardDir: 'mixed', theme: 'system', ...(s.settings || {}) }, last: s.last || {} };
+    return { cards: s.cards || {}, settings: { readMode: 'reveal', cardDir: 'mixed', theme: 'system', voiceWarm: true, ...(s.settings || {}) }, last: s.last || {} };
   } catch {
-    return { cards: {}, settings: { readMode: 'reveal', cardDir: 'mixed', theme: 'system' }, last: {} };
+    return { cards: {}, settings: { readMode: 'reveal', cardDir: 'mixed', theme: 'system', voiceWarm: true }, last: {} };
   }
 }
 

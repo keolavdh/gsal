@@ -104,10 +104,56 @@ Good to know:
   respellings (hyphens, spaces, long vowels) until it sounds right, then press **Use this for
   the word**. That fixes it for you on all your devices. To fix it for everyone, press **Copy
   for pronounce.js**, paste the lines into `pronounce.js`, and upload it.
+- **Follow along:** while a verse is read, the phrase is shaded and the current word is highlighted.
+  Each phrase starts exactly on time; the word highlight within it is estimated from word length,
+  so it can run slightly ahead or behind on long words.
+- **Faster start:** with *Get the voice ready when GSAL opens* on (Settings, on by default), the
+  voice loads in the background, so the first tap plays sooner. It uses about 150 MB of memory
+  while GSAL is open; turn it off on phones that struggle.
 - Phones can clear downloaded files when storage runs low. If that happens, GSAL says so and
   offers the download again, so it never re-downloads 150 MB without asking.
 - When uploading this folder to GitHub through the website, include the hidden `.github`
   folder (on a Mac, press Cmd+Shift+. in the file picker), or the converter won't appear.
+
+## Releasing a new version
+
+GSAL's version number lives in **`version.js`** (currently 1.4.0). Each time you upload changes:
+
+1. **Raise `APP_VERSION`** in `version.js`: the last number for fixes (1.3.0 → 1.3.1), the
+   middle one for new features (1.3.0 → 1.4.0), or the first for big changes (2.0.0).
+2. **Add a short entry to `CHANGES`** in the same file. It shows under Settings → What's new.
+3. **Upload the changed files.** Anyone with GSAL open sees "GSAL 1.x.x is ready · Reload"
+   within a few minutes, or the next time they switch back to it. New visitors get it straight away.
+4. **Optional:** tag the release on GitHub (**Releases → Draft a new release → tag `v1.4.0`**),
+   so you can always see or restore exactly what was live.
+
+The version also names GSAL's offline copy, so a new version replaces the old one on every phone.
+
+## Usage counts (only you can see them)
+
+GSAL can count how often it's opened, from which country and in which browser. Nothing
+personal is recorded: no names, accounts, devices or addresses. Your Cloudflare Worker does
+the counting and keeps the numbers in your own Cloudflare account. Settings shows everyone:
+*"The app keeps count when it is accessed and from where. No personal information is recorded."*
+
+Setup (about 10 minutes, in the Cloudflare dashboard):
+
+1. **Update the Worker.** Open **Workers & Pages → gsal-proxy → Edit code**, replace everything
+   with `optional/cloudflare-worker.js`, and press **Deploy**. It still does everything it did
+   before.
+2. **Create the database.** Go to **Storage & Databases → D1 → Create**, and name it **`gsal-usage`**.
+3. **Connect it to the Worker.** In **gsal-proxy → Settings → Bindings → Add → D1 database**, set
+   the variable name to **`DB`**, choose **gsal-usage**, and save.
+4. **Set your stats key.** In **gsal-proxy → Settings → Variables and Secrets → Add**, choose type
+   **Secret**, name it **`STATS_KEY`**, and enter a long password only you know.
+5. **See the numbers.** Open `https://YOUR-GITHUB-NAME.github.io/gsal/#/usage`, enter your stats
+   key once, and you're in. After that, a **Usage · only you** button shows in Settings on that
+   device. It also shows if you're signed in as the admin.
+
+How it counts: each device counts at most once an hour, so reloading doesn't inflate the
+numbers. Days follow Melbourne time; change `TIME_ZONE` at the top of the Worker if you like.
+The Usage page shows opens per day (or month), countries and browsers for 7 days, 30 days or
+12 months.
 
 ## If text won't load
 
@@ -149,9 +195,12 @@ Then open http://localhost:8000.
 | `img/` | GSAL logo (SVG, light and dark) and app icons |
 | `vendor/firebase.js` | Google's Firebase code, bundled so nothing else is needed |
 | `sw.js`, `manifest.webmanifest` | Offline support and Add to Home Screen |
-| `optional/cloudflare-worker.js` | Only if text won't load |
+| `optional/cloudflare-worker.js` | Your Cloudflare Worker: loads Church pages and keeps the usage counts |
 | `js/voice.js`, `js/tts-worker.js` | The optional Samoan voice |
 | `pronounce.js` | Pronunciation fixes for the voice, used for everyone |
+| `version.js` | Version number and the What's new list (see *Releasing a new version*) |
+| `js/words.js` | Splits Samoan text into words (shared by the reader and the voice) |
+| `js/usage.js` | Sends the "opened" count and reads your usage numbers |
 | `vendor/transformers.js`, `vendor/ort/` | Speech engine (Transformers.js and ONNX Runtime) |
 | `.github/workflows/convert-voice.yml`, `tools/voice/` | Converts Meta's voice for the browser |
 | `.nojekyll` | Tells GitHub Pages to serve the files as they are |

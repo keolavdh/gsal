@@ -2,6 +2,7 @@
 // Nothing is downloaded until the person chooses "Download voice" in Settings.
 import { VOICE_MODEL } from '../config.js';
 import { PRONOUNCE } from '../pronounce.js';
+import { tokenize } from './words.js';
 
 export const configured = !!VOICE_MODEL;
 const FLAG = 'gsal.voice.v1';
@@ -13,6 +14,8 @@ export const status = {
   loaded: 0, total: 0, error: '',
   speaking: null, // the text being spoken
   preparing: false,
+  warm: 'cold', // cold | warming | ready — whether the voice is loaded in memory
+  plan: [], // what's playing when: [{ start, end, words: [{ wi, start, end }] }]
 };
 function emit() { for (const fn of listeners) fn(status); }
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -104,7 +107,7 @@ export async function uninstall() {
     }
   } catch { /* ignore */ }
   writeFlag(false);
-  Object.assign(status, { state: 'none', loaded: 0, total: 0, error: '' });
+  Object.assign(status, { state: 'none', loaded: 0, total: 0, error: '', warm: 'cold' });
   emit();
 }
 
@@ -121,6 +124,7 @@ let personal = {};
 const normKey = (w) => w.normalize('NFC').toLowerCase().replace(/[\u2018\u2019\u02BB\u02BC`´]/g, "'");
 /** This person's own fixes (from Settings). They win over the shared list. */
 export function setPersonal(map) { personal = map || {}; memo.clear(); }
+const respellWord = (w) => { const k = normKey(w).replace(/^'+|'+$/g, ''); return personal[k] ?? PRONOUNCE[k] ?? w; };
 export function respell(text) {
   return String(text || '').replace(/[\p{L}\p{M}'\u2018\u2019\u02BB\u02BC-]+/gu, (w) => {
     const k = normKey(w).replace(/^'+|'+$/g, '');
@@ -130,28 +134,37 @@ export function respell(text) {
 
 // ----- text preparation -----
 // The model knows lower-case Samoan letters, ā ē ī ō ū, the glottal stop (') and spaces.
-// Split at punctuation so it pauses naturally, then let the tokenizer drop the rest.
+// Text is split into pieces at punctuation so it pauses naturally. Each piece
+// remembers which words it holds, for follow-along highlighting. The first piece
+// is kept short so sound starts sooner; the rest are made while it plays.
+const STOP_RE = /[.!?;:\u2014]/;
+const SOFT_RE = /[,\u2013()"\u201C\u201D]/;
 export function chunks(text, { raw = false } = {}) {
-  const t = (raw ? String(text || '') : respell(text)).normalize('NFC')
-    .replace(/[‘’ʻʼ`´]/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
-  const out = [];
-  const re = /([^.!?;:,—–()"“”]+)([.!?;:,—–()"“”]*)/g;
-  for (const m of t.matchAll(re)) {
-    let words = m[1].trim();
-    const punct = m[2] || '';
-    const pause = /[.!?;:—]/.test(punct) ? 0.35 : (punct ? 0.15 : 0.1);
-    // Keep each piece short enough for quick, steady output.
-    while (words.length > 180) {
-      const cut = words.lastIndexOf(' ', 180);
-      const at = cut > 40 ? cut : 180;
-      out.push({ text: words.slice(0, at), pause: 0.12 });
-      words = words.slice(at).trim();
-    }
-    if (/[a-zA-ZāēīōūĀĒĪŌŪ]/.test(words)) out.push({ text: words, pause });
+  const src = String(text || '').normalize('NFC');
+  const toks = tokenize(src);
+  const phrases = [];
+  let cur = [];
+  toks.forEach((t, k) => {
+    cur.push(t);
+    const gap = src.slice(t.end, k + 1 < toks.length ? toks[k + 1].start : src.length);
+    const len = cur.reduce((n, x) => n + x.word.length + 1, 0);
+    if (STOP_RE.test(gap)) { phrases.push({ ws: cur, pause: 0.35 }); cur = []; }
+    else if (SOFT_RE.test(gap)) { phrases.push({ ws: cur, pause: 0.15 }); cur = []; }
+    else if (len > 160) { phrases.push({ ws: cur, pause: 0.06 }); cur = []; }
+  });
+  if (cur.length) phrases.push({ ws: cur, pause: 0.1 });
+  // Short first piece: split a long opening phrase after its first three words.
+  if (phrases.length && phrases[0].ws.length > 5) {
+    const first = phrases[0];
+    phrases.splice(0, 1, { ws: first.ws.slice(0, 3), pause: 0.03 }, { ws: first.ws.slice(3), pause: first.pause });
   }
-  return out;
+  return phrases
+    .map(({ ws, pause }) => ({
+      text: ws.map((x) => (raw ? x.word : respellWord(x.word))).join(' ').replace(/[\u2018\u2019\u02BB\u02BC`\u00B4]/g, "'"),
+      pause,
+      words: ws.map((x) => ({ wi: x.wi, len: x.word.length })),
+    }))
+    .filter((p) => /[a-zA-ZāēīōūĀĒĪŌŪ]/.test(p.text));
 }
 
 // ----- playback -----
@@ -168,6 +181,7 @@ function audioCtx() {
 
 export function stop() {
   runId += 1;
+  status.plan = [];
   for (const s of sources) { try { s.stop(); } catch { /* already stopped */ } }
   sources = [];
   if (status.speaking !== null || status.preparing) {
@@ -181,9 +195,9 @@ export async function speak(text, opts = {}) {
   const ac = audioCtx(); // created inside the tap
   stop();
   const my = ++runId;
-  status.speaking = text; status.preparing = true; emit();
+  status.speaking = text; status.preparing = true; status.plan = []; emit();
 
-  if (!worker && !(await modelStillStored())) {
+  if (status.warm !== 'ready' && !worker && !(await modelStillStored())) {
     writeFlag(false);
     Object.assign(status, { state: 'none', speaking: null, preparing: false, error: 'The voice was removed from this device to save space. Download it again in Settings.' });
     emit();
@@ -203,6 +217,7 @@ export async function speak(text, opts = {}) {
         if (memo.size > 60) memo.delete(memo.keys().next().value);
       }
       if (my !== runId) return;
+      if (status.warm !== 'ready') status.warm = 'ready';
       if (status.preparing) { status.preparing = false; emit(); }
       const buf = ac.createBuffer(1, res.audio.length, res.rate);
       buf.copyToChannel(res.audio, 0);
@@ -213,6 +228,16 @@ export async function speak(text, opts = {}) {
       src.start(at);
       sources.push(src);
       last = src;
+      // Share the piece's time between its words by length, for highlighting.
+      const total = piece.words.reduce((n, w) => n + w.len + 1, 0) || 1;
+      let t = at;
+      const words = piece.words.map((w) => {
+        const d = (buf.duration * (w.len + 1)) / total;
+        const item = { wi: w.wi, start: t, end: t + d };
+        t += d;
+        return item;
+      });
+      status.plan.push({ start: at, end: at + buf.duration, words });
       at += buf.duration + piece.pause;
     }
     if (last) {
@@ -226,6 +251,27 @@ export async function speak(text, opts = {}) {
       emit();
     }
   }
+}
+
+/** The audio clock, for matching the highlight to what's playing. */
+export const clock = () => (ctx ? ctx.currentTime : 0);
+
+/** Load the voice into memory ahead of time, so the first tap plays sooner. */
+export async function warm() {
+  if (!isReady() || status.warm !== 'cold') return;
+  status.warm = 'warming'; emit();
+  if (!(await modelStillStored())) {
+    writeFlag(false);
+    Object.assign(status, { state: 'none', warm: 'cold' }); emit();
+    return;
+  }
+  try {
+    await call({ type: 'speak', text: 'a' }); // loads the model and runs it once
+    status.warm = 'ready';
+  } catch {
+    status.warm = 'cold';
+  }
+  emit();
 }
 
 export function toggle(text, opts) {
