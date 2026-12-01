@@ -43,7 +43,7 @@ export async function getPaired(path) {
   // instead of silently showing Samoan only.
   const loadEn = async () => {
     try { return await getContent(path, 'eng'); } catch (e1) {
-      if (e1?.status === 404) throw e1;
+      if (e1?.status === 404 || e1?.kind === 'proxy-blocked') throw e1;
       await new Promise((r) => setTimeout(r, 700));
       return getContent(path, 'eng');
     }

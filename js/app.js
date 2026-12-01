@@ -1,7 +1,7 @@
 // GSAL — Gagana Sāmoa as an Additional Language
-import { VOLUMES, scripturePath, MAGAZINES, MAGAZINE_FIRST_YEAR, MONTHS_SM, MONTHS_EN, STOPWORDS, PHRASES, SOUND_TIPS } from './data.js';
+import { VOLUMES, scripturePath, BIBLE_VOLS, bibleComUrl, MAGAZINES, MAGAZINE_FIRST_YEAR, MONTHS_SM, MONTHS_EN, STOPWORDS, PHRASES, SOUND_TIPS } from './data.js';
 import { state, onChange, setSetting, setLast, putCard, updateCard, deleteCard, liveCards, cardId } from './store.js';
-import { getPaired, getIssue, ApiError } from './api.js';
+import { getPaired, getContent, getIssue, ApiError } from './api.js';
 import * as srs from './srs.js';
 import * as sync from './sync.js';
 import * as voice from './voice.js';
@@ -38,6 +38,8 @@ const ICON = {
   quiz: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
   speaker: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>',
   stopSq: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  book: '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z"/><path d="M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/></svg>',
+  ext: '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
   edit: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
 };
 
@@ -319,6 +321,7 @@ async function renderScripture() {
   const { vol, book, ch } = scripturePos();
   const mode = state.settings.readMode;
   const path = scripturePath(vol.id, book[0], ch);
+  const bible = BIBLE_VOLS.has(vol.id);
   const volOpts = VOLUMES.map((v) => `<option value="${v.id}" ${v.id === vol.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
   const bookOpts = vol.books.map((b) => `<option value="${b[0]}" ${b[0] === book[0] ? 'selected' : ''}>${esc(b[1])}</option>`).join('');
   const chOpts = Array.from({ length: book[2] }, (_, i) => `<option value="${i + 1}" ${i + 1 === ch ? 'selected' : ''}>${i + 1}</option>`).join('');
@@ -336,9 +339,9 @@ async function renderScripture() {
         <div class="chapter-title"><h1 id="ch-title" lang="sm">…</h1><p>${esc(book[1])} ${ch} · ${esc(vol.name)}</p></div>
         <button class="icon-btn" data-act="next" aria-label="Next chapter">${ICON.next}</button>
       </div>
-      ${modeSeg(mode)}
+      ${bible ? '' : modeSeg(mode)}
     </div>
-    ${voiceCalloutHtml()}
+    ${bible ? '' : voiceCalloutHtml()}
     <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`,
   {
     ...calloutActions,
@@ -350,6 +353,8 @@ async function renderScripture() {
     retry: () => route(),
     mode: (el) => { setSetting('readMode', el.dataset.v); route(); },
   });
+
+  if (bible) return renderBibleChapter(id, path, vol, book, ch);
 
   try {
     const doc = await getPaired(path);
@@ -376,6 +381,43 @@ async function renderScripture() {
     if (!alive(id)) return;
     document.getElementById('ch-title').textContent = `${book[1]} ${ch}`;
     document.getElementById('reader').innerHTML = errorHtml(err);
+  }
+}
+
+// Old and New Testament: the Church doesn't publish the Samoan Bible online, so
+// show the English here and link to O le Tusi Paia on Bible.com.
+async function renderBibleChapter(id, path, vol, book, ch) {
+  const url = bibleComUrl(book[0], ch);
+  const title = `${book[1]} ${ch}`;
+  const h1 = document.getElementById('ch-title');
+  h1.textContent = title;
+  h1.removeAttribute('lang');
+  document.querySelector('.chapter-title p').textContent = vol.name;
+  const card = `<section class="bible-card">
+      <h2>${ICON.book} Read this chapter in Samoan</h2>
+      <p>The Church doesn’t publish the Samoan Bible online, so GSAL can’t show it here. Read <i lang="sm">O le Tusi Paia</i> on Bible.com, with the English below to compare.</p>
+      <a class="btn primary bible-open" href="${esc(url)}" target="_blank" rel="noopener">Open in Samoan on Bible.com ${ICON.ext}</a>
+      <p class="small muted">Opens in a new tab. Saving words and quizzes aren’t available for Bible chapters.</p>
+    </section>`;
+  const reader = document.getElementById('reader');
+  reader.innerHTML = `${card}<span class="label">English · churchofjesuschrist.org</span>${skeleton(3)}`;
+  try {
+    const en = await getContent(path, 'eng');
+    if (!alive(id)) return;
+    current = null;
+    reader.innerHTML = `${card}
+      <span class="label">English · churchofjesuschrist.org</span>
+      ${en.blocks.map((b) => `<article class="verse en-only"><span class="n" aria-label="Verse ${esc(b.n)}">${esc(b.n)}</span><div class="body"><p>${esc(b.text)}</p></div></article>`).join('')}
+      <div class="reader-foot">
+        <div class="row" style="justify-content:space-between">
+          <button class="btn small" data-act="prev">${ICON.prev} Previous</button>
+          <button class="btn small" data-act="next">Next ${ICON.next}</button>
+        </div>
+        <p class="source">English from <a href="${esc(en.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>, © Intellectual Reserve, Inc. Samoan on Bible.com: <i lang="sm">O le Tusi Paia</i>, © Bible Society of the South Pacific.</p>
+      </div>`;
+  } catch (err) {
+    if (!alive(id)) return;
+    reader.innerHTML = `${card}${errorHtml(err).replace('This isn’t available in Samoan', 'This isn’t available in English')}`;
   }
 }
 
@@ -690,7 +732,9 @@ async function renderQuiz() {
   const seg = `<div class="seg" role="group" aria-label="Quiz type" style="margin-bottom:12px">
     <button type="button" data-act="type" data-v="gap" aria-pressed="${type === 'gap'}">Fill the gap</button>
     <button type="button" data-act="type" data-v="match" aria-pressed="${type === 'match'}">Match the meaning</button></div>`;
-  const src = state.last.quizSource;
+  const lastSrc = state.last.quizSource;
+  // Bible chapters have no Samoan text in GSAL, so they can't be quizzed.
+  const src = lastSrc && !/^\/scriptures\/(ot|nt)\//.test(lastSrc.path || '') ? lastSrc : null;
   const baseActions = { type: (el) => { setSetting('quizType', el.dataset.v); renderQuiz(); }, retry: () => renderQuiz() };
   if (!src) {
     mount(`<div class="page-head"><h1>Quiz</h1></div>${seg}<div class="empty"><h2>Open something to read first</h2>

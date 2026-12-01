@@ -1,10 +1,16 @@
 // GSAL's version. Raise it with every release you upload:
 //   1.3.0 → 1.3.1 for fixes, → 1.4.0 for new features, → 2.0.0 for big changes.
 // Phones that have GSAL open will offer to reload when this changes.
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 
 // Shown under Settings → What's new (newest first).
 export const CHANGES = [
+  {
+    version: '1.5.0', date: '2 December 2026', items: [
+      'Old and New Testament chapters show the English with an “Open in Samoan on Bible.com” button, because the Church doesn’t publish the Samoan Bible online.',
+      'GSAL now asks the Church website directly first and only uses the proxy when it has to, and says so clearly if the Church website blocks the proxy.',
+    ],
+  },
   {
     version: '1.4.0', date: '2 December 2026', items: [
       'GSAL keeps a simple count of when it’s opened, from which country and in which browser. No personal information is recorded.',

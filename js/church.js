@@ -17,14 +17,28 @@ export class FetchError extends Error {
   constructor(msg, status, kind) { super(msg); this.status = status; this.kind = kind; }
 }
 
-const via = (url) => (PROXY_URL ? `${PROXY_URL.replace(/\/$/, '')}/?url=${encodeURIComponent(url)}` : url);
+const via = (url) => `${PROXY_URL.replace(/\/$/, '')}/?url=${encodeURIComponent(url)}`;
 
+// Ask the Church site directly first, from the reader's own browser. Only when the
+// browser won't let GSAL read the answer (seen for English) go through PROXY_URL.
+// This keeps the proxy's traffic low: the Church's security system blocks
+// requests it doesn't like, and a busy proxy is more likely to be blocked.
 async function tryFetch(url) {
   try {
-    return await fetch(via(url), { credentials: 'omit' });
+    return await fetch(url, { credentials: 'omit' });
   } catch {
-    // A network error: either offline, or the browser blocked the cross-site read.
     if (!navigator.onLine) throw new FetchError('You seem to be offline.', 0, 'offline');
+    if (PROXY_URL) {
+      let r;
+      try { r = await fetch(via(url), { credentials: 'omit' }); } catch { r = null; }
+      if (r && r.status !== 403 && r.status < 520) return r;
+      if (r) {
+        throw new FetchError(
+          'The Church website’s security system blocked GSAL’s helper (the proxy) for now. Try again later.',
+          r.status, 'proxy-blocked');
+      }
+    }
+    // A network error: the browser blocked the cross-site read.
     throw new FetchError(
       'Your browser couldn’t load text from the Church website. It may not allow other sites to read its pages. See “If text won’t load” in the README.',
       0, 'blocked');
@@ -48,7 +62,7 @@ export async function fetchStudyHtml(path, lang, { preferPage = false } = {}) {
       }
       break; // answered but without usable text: go to the page
     } catch (e) {
-      if (e.kind === 'offline') throw e;
+      if (e.kind === 'offline' || e.kind === 'proxy-blocked') throw e; // don't keep knocking
       blocked = e;
     }
   }

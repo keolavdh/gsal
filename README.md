@@ -217,5 +217,9 @@ Then open http://localhost:8000.
   layout. The code that reads the pages is all in `js/church.js`.
 - **Magazine paragraphs** don't always line up between Samoan and English. When they don't,
   the article shows the full Samoan, then the full English below it.
+- **The Bible.** The Church doesn't publish the Samoan Bible (O le Tusi Paia) online, and
+  it isn't available to developers through API.Bible or YouVersion. Old and New Testament
+  chapters show the English with a button that opens the Samoan on Bible.com in a new tab.
+  GSAL never copies text from Bible.com: its terms don't allow it.
 - **Flashcards** use spaced repetition: Again, Hard, Good and Easy set when a card comes back.
   Each word has two cards, Samoan → English and English → Samoan, scheduled separately.

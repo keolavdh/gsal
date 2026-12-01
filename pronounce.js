@@ -8,5 +8,8 @@
 // The voice understands: a e f g h i k l m n o p r s t u v, ā ē ī ō ū,
 // ' (glottal stop), - (hyphen) and spaces.
 export const PRONOUNCE = {
-  // 'ioe': 'i-o-e',
+  'ioe': 'i-oe',
+  'peitai': 'peita\'i',
+  'ia te ia': 'i\'ā te ia',
+  'liae': 'lī\'ae', 
 };

@@ -46,6 +46,23 @@ export const VOLUMES = [
 
 export const scripturePath = (vol, book, ch) => `/scriptures/${vol}/${book}/${ch}`;
 
+// The Church doesn't publish the Samoan Bible online. For Old and New Testament
+// chapters GSAL shows the English and links to O le Tusi Paia (SOV) on Bible.com.
+export const BIBLE_VOLS = new Set(['ot', 'nt']);
+const SOV = 2203; // Bible.com's id for O LE TUSI PAIA (SOV)
+const USFM = {
+  'gen': 'GEN', 'ex': 'EXO', 'lev': 'LEV', 'num': 'NUM', 'deut': 'DEU', 'josh': 'JOS', 'judg': 'JDG', 'ruth': 'RUT',
+  '1-sam': '1SA', '2-sam': '2SA', '1-kgs': '1KI', '2-kgs': '2KI', '1-chr': '1CH', '2-chr': '2CH', 'ezra': 'EZR', 'neh': 'NEH',
+  'esth': 'EST', 'job': 'JOB', 'ps': 'PSA', 'prov': 'PRO', 'eccl': 'ECC', 'song': 'SNG', 'isa': 'ISA', 'jer': 'JER',
+  'lam': 'LAM', 'ezek': 'EZK', 'dan': 'DAN', 'hosea': 'HOS', 'joel': 'JOL', 'amos': 'AMO', 'obad': 'OBA', 'jonah': 'JON',
+  'micah': 'MIC', 'nahum': 'NAM', 'hab': 'HAB', 'zeph': 'ZEP', 'hag': 'HAG', 'zech': 'ZEC', 'mal': 'MAL', 'matt': 'MAT',
+  'mark': 'MRK', 'luke': 'LUK', 'john': 'JHN', 'acts': 'ACT', 'rom': 'ROM', '1-cor': '1CO', '2-cor': '2CO', 'gal': 'GAL',
+  'eph': 'EPH', 'philip': 'PHP', 'col': 'COL', '1-thes': '1TH', '2-thes': '2TH', '1-tim': '1TI', '2-tim': '2TI', 'titus': 'TIT',
+  'philem': 'PHM', 'heb': 'HEB', 'james': 'JAS', '1-pet': '1PE', '2-pet': '2PE', '1-jn': '1JN', '2-jn': '2JN', '3-jn': '3JN',
+  'jude': 'JUD', 'rev': 'REV',
+};
+export const bibleComUrl = (book, ch) => `https://www.bible.com/bible/${SOV}/${USFM[book]}.${ch}.SOV`;
+
 export const MAGAZINES = [
   { id: 'liahona', sm: 'Liahona', en: 'Liahona · Adults' },
   { id: 'for-the-strength-of-youth', sm: 'Mo Le Malosi o le Autalavou', en: 'For the Strength of Youth' },
