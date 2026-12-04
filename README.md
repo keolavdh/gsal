@@ -219,9 +219,12 @@ Then open http://localhost:8000.
   the article shows the full Samoan, then the full English below it.
 - **The Bible.** The Church doesn't publish the Samoan Bible (O le Tusi Paia) online, and
   it isn't available to developers through API.Bible or YouVersion. Old and New Testament
-  chapters show the English with a link to the chapter on Bible.com. Readers copy the
-  chapter there themselves and paste it into GSAL, which then reads it like any other
-  chapter (voice, saving words, quizzes). GSAL never fetches anything from Bible.com, and
-  pasted chapters stay on that device only (`js/pasted.js`); they aren't synced to accounts.
+  chapters show the English with a **Get the Samoan from Bible.com** button. With
+  permission, GSAL fetches that one chapter through your Worker (`/bible`), but only
+  when the reader taps the button: never automatically, and the Worker doesn't cache it
+  (`js/biblecom.js`). If it fails, the reader can copy the chapter on Bible.com and paste
+  it in instead. Either way GSAL then reads it like any other chapter (voice, saving
+  words, quizzes), and keeps it on that device only (`js/pasted.js`); it isn't synced.
+  **Update your Worker** with `optional/cloudflare-worker.js` from 1.7.0 for the button.
 - **Flashcards** use spaced repetition: Again, Hard, Good and Easy set when a card comes back.
   Each word has two cards, Samoan → English and English → Samoan, scheduled separately.

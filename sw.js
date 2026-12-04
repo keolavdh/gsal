@@ -5,7 +5,7 @@
 const VERSION = 'gsal-' + (new URL(self.location.href).searchParams.get('v') || 'dev');
 // Paths are relative to this file, so GSAL works at https://you.github.io/gsal/
 const SHELL = ['./', './index.html', './styles.css', './config.js', './pronounce.js', './firebase-config.js', './js/app.js', './js/api.js', './js/church.js',
-  './js/data.js', './js/srs.js', './js/store.js', './js/sync.js', './js/voice.js', './js/tts-worker.js', './js/words.js', './js/usage.js', './js/pasted.js', './version.js',
+  './js/data.js', './js/srs.js', './js/store.js', './js/sync.js', './js/voice.js', './js/tts-worker.js', './js/words.js', './js/usage.js', './js/pasted.js', './js/biblecom.js', './version.js',
   './img/gsal-mark-light.svg', './img/gsal-mark-dark.svg', './img/gsal-logo-light.svg', './img/gsal-logo-dark.svg'];
 
 self.addEventListener('install', (e) => {

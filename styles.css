@@ -221,13 +221,17 @@ input.text:focus { border-color: var(--primary); outline: none; }
 /* ---------- Voice ---------- */
 .speak { width: 40px; height: 40px; border-radius: 20px; color: var(--primary); }
 .speak.on { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
-.speak.busy { animation: pulse 1s ease-in-out infinite; }
+.speak { position: relative; }
+/* While the voice is being made (before it starts, or in a gap), a ring spins round the button. */
+.speak.busy::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; pointer-events: none;
+  border: 3px solid color-mix(in srgb, var(--primary) 22%, transparent); border-top-color: var(--primary);
+  animation: spin .8s linear infinite; }
 .verse.has-voice { grid-template-columns: 22px 1fr 40px; }
 .verse .verse-speak { width: 36px; height: 36px; border-color: transparent; background: transparent; }
 .verse .verse-speak.on { background: var(--primary); }
 .phrase .speak { border-color: transparent; background: transparent; }
 .phrase .speak.on { background: var(--primary); }
-@media (prefers-reduced-motion: reduce) { .speak.busy { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .speak.busy::after { animation: spin 2.4s linear infinite; } }
 
 /* ---------- Voice callout (Read screen) ---------- */
 .callout { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
@@ -302,3 +306,8 @@ input.text:focus { border-color: var(--primary); outline: none; }
 .paste-box:focus { outline: 2px solid var(--primary); outline-offset: 1px; border-style: solid; }
 #paste-msg:empty { display: none; }
 .verse.en-only .body p { margin: 0; font-size: 15px; line-height: 1.55; }
+.btn .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor; animation: spin .8s linear infinite; flex: none; }
+.btn.loading { opacity: 1; cursor: progress; }
+@media (prefers-reduced-motion: reduce) { .btn .spin { animation-duration: 2.4s; } }
+.bible-card .error { margin: 0; }

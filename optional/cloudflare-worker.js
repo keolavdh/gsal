@@ -1,4 +1,4 @@
-// GSAL's Cloudflare Worker. It does two jobs:
+// GSAL's Cloudflare Worker. It does three jobs:
 //
 // 1. Proxy: fetches churchofjesuschrist.org study pages for GSAL, because browsers
 //    block GSAL from reading some of them directly. Only /study pages, only for
@@ -8,6 +8,10 @@
 //    the count for that day, country and browser name. Nothing else is stored:
 //    no addresses, accounts, devices or pages. GET /stats returns the totals, but
 //    only with your stats key.
+//
+// 3. Bible.com: GET /bible?usfm=GEN.1 fetches one chapter of O le Tusi Paia (SOV)
+//    from Bible.com, only when a reader taps "Get the Samoan" in GSAL (by permission,
+//    fetches must be triggered by the reader, never automatic). Nothing is cached here.
 //
 // Setup (Cloudflare dashboard → Workers & Pages → gsal-proxy):
 //   • Edit code → replace everything with this file → Deploy.
@@ -38,6 +42,7 @@ export default {
     try {
       if (url.pathname === '/hit') return await hit(request, env, cors, origin);
       if (url.pathname === '/stats') return await stats(request, env, cors);
+      if (url.pathname === '/bible') return await bible(request, cors, origin);
       return await proxy(request, ctx, cors);
     } catch (e) {
       return json({ error: String(e?.message || e) }, 500, cors);
@@ -66,6 +71,23 @@ async function proxy(request, ctx, cors) {
     if (upstream.ok || upstream.status === 404) ctx.waitUntil(cache.put(key, res.clone()));
   }
   const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+  return out;
+}
+
+// ---------------------------------------------------------------- 3. Bible.com, one chapter when a reader asks
+const SOV = 2203; // Bible.com's id for O LE TUSI PAIA (SOV)
+async function bible(request, cors, origin) {
+  if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: cors });
+  // Only for GSAL itself (the browser sends Origin on GSAL's request).
+  if ((request.headers.get('Origin') || '') !== origin) return new Response('Not allowed', { status: 403, headers: cors });
+  const usfm = new URL(request.url).searchParams.get('usfm') || '';
+  if (!/^[1-3A-Z][A-Z0-9]{2}\.\d{1,3}$/.test(usfm)) return new Response('Bad chapter', { status: 400, headers: cors });
+  const upstream = await fetch(`https://www.bible.com/bible/${SOV}/${usfm}.SOV`, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (GSAL Samoan study app; fetched when a reader asks)', Accept: 'text/html' },
+    cf: { cacheTtl: 0, cacheEverything: false },
+  });
+  const out = new Response(upstream.body, { status: upstream.status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
   for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
   return out;
 }

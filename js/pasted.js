@@ -1,6 +1,6 @@
-// Samoan Bible chapters the reader pastes in from Bible.com (O le Tusi Paia).
-// GSAL never fetches anything from Bible.com: the reader copies the chapter
-// themselves, and it stays on this device (it isn't synced to an account).
+// Samoan Bible chapters (O le Tusi Paia) kept on this device: either fetched from
+// Bible.com when the reader tapped "Get the Samoan" (js/biblecom.js), or copied
+// and pasted in by the reader. They aren't synced to an account.
 
 const KEY = 'gsal.pasted.v1';
 

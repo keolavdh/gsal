@@ -62,6 +62,7 @@ const USFM = {
   'jude': 'JUD', 'rev': 'REV',
 };
 export const bibleComUrl = (book, ch) => `https://www.bible.com/bible/${SOV}/${USFM[book]}.${ch}.SOV`;
+export const bibleUsfm = (book, ch) => `${USFM[book]}.${ch}`;
 
 export const MAGAZINES = [
   { id: 'liahona', sm: 'Liahona', en: 'Liahona · Adults' },

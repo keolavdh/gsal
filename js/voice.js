@@ -14,6 +14,7 @@ export const status = {
   loaded: 0, total: 0, error: '',
   speaking: null, // the text being spoken
   preparing: false,
+  waiting: false, // true while nothing is playing because the next piece is still being made
   warm: 'cold', // cold | warming | ready — whether the voice is loaded in memory
   plan: [], // what's playing when: [{ start, end, words: [{ wi, start, end }] }]
 };
@@ -179,8 +180,25 @@ function audioCtx() {
   return ctx;
 }
 
+// Watches the audio clock while speaking: GSAL is "waiting" when everything made
+// so far has finished playing but the next piece isn't ready yet.
+let waitTimer = 0;
+let madeUntil = 0; // audio clock time when the scheduled sound runs out
+let making = false; // still making pieces for the current text
+function checkWaiting() {
+  const w = status.speaking !== null && (status.preparing || (making && ctx && ctx.currentTime >= madeUntil - 0.03));
+  if (w !== status.waiting) { status.waiting = w; emit(); }
+}
+function watchWaiting(on) {
+  clearInterval(waitTimer);
+  if (on) waitTimer = setInterval(checkWaiting, 100);
+}
+
 export function stop() {
   runId += 1;
+  making = false;
+  watchWaiting(false);
+  status.waiting = false;
   status.plan = [];
   for (const s of sources) { try { s.stop(); } catch { /* already stopped */ } }
   sources = [];
@@ -195,11 +213,13 @@ export async function speak(text, opts = {}) {
   const ac = audioCtx(); // created inside the tap
   stop();
   const my = ++runId;
-  status.speaking = text; status.preparing = true; status.plan = []; emit();
+  status.speaking = text; status.preparing = true; status.waiting = true; status.plan = []; emit();
+  making = true; madeUntil = 0; watchWaiting(true);
 
   if (status.warm !== 'ready' && !worker && !(await modelStillStored())) {
     writeFlag(false);
-    Object.assign(status, { state: 'none', speaking: null, preparing: false, error: 'The voice was removed from this device to save space. Download it again in Settings.' });
+    making = false; watchWaiting(false);
+    Object.assign(status, { state: 'none', speaking: null, preparing: false, waiting: false, error: 'The voice was removed from this device to save space. Download it again in Settings.' });
     emit();
     return;
   }
@@ -218,7 +238,6 @@ export async function speak(text, opts = {}) {
       }
       if (my !== runId) return;
       if (status.warm !== 'ready') status.warm = 'ready';
-      if (status.preparing) { status.preparing = false; emit(); }
       const buf = ac.createBuffer(1, res.audio.length, res.rate);
       buf.copyToChannel(res.audio, 0);
       const src = ac.createBufferSource();
@@ -238,16 +257,23 @@ export async function speak(text, opts = {}) {
         return item;
       });
       status.plan.push({ start: at, end: at + buf.duration, words });
+      madeUntil = at + buf.duration; // a planned pause after it isn't "waiting"
       at += buf.duration + piece.pause;
+      if (status.preparing) status.preparing = false;
+      checkWaiting();
+      emit();
     }
+    making = false;
+    checkWaiting();
     if (last) {
-      last.onended = () => { if (my === runId) { sources = []; status.speaking = null; emit(); } };
+      last.onended = () => { if (my === runId) { sources = []; status.speaking = null; status.waiting = false; watchWaiting(false); emit(); } };
     } else if (my === runId) {
-      status.speaking = null; status.preparing = false; emit();
+      status.speaking = null; status.preparing = false; status.waiting = false; watchWaiting(false); emit();
     }
   } catch (e) {
     if (my === runId) {
-      Object.assign(status, { speaking: null, preparing: false, error: friendly(e) });
+      making = false; watchWaiting(false);
+      Object.assign(status, { speaking: null, preparing: false, waiting: false, error: friendly(e) });
       emit();
     }
   }
