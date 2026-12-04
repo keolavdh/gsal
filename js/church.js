@@ -27,14 +27,27 @@ const via = (url) => `${PROXY_URL.replace(/\/$/, '')}/?url=${encodeURIComponent(
 // browser won't let GSAL read the answer (seen for English) go through PROXY_URL.
 // This keeps the proxy's traffic low: the Church's security system blocks
 // requests it doesn't like, and a busy proxy is more likely to be blocked.
+// Give up rather than wait forever: the direct request after 15 s, the proxy after 25 s.
+async function fetchWithin(url, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(url, { credentials: 'omit', signal: ctl.signal }); } finally { clearTimeout(timer); }
+}
+const TIMED_OUT = 'The Church website took too long to answer. Try again in a moment.';
+
 async function tryFetch(url) {
   try {
-    return await fetch(url, { credentials: 'omit' });
-  } catch {
+    return await fetchWithin(url, 15000);
+  } catch (e0) {
     if (!navigator.onLine) throw new FetchError('You seem to be offline.', 0, 'offline');
+    if (e0?.name === 'AbortError') throw new FetchError(TIMED_OUT, 0, 'timeout');
     if (PROXY_URL) {
       let r;
-      try { r = await fetch(via(url), { credentials: 'omit' }); } catch { r = null; }
+      try { r = await fetchWithin(via(url), 25000); } catch (e) {
+        if (e?.name === 'AbortError') throw new FetchError(TIMED_OUT, 0, 'proxy-blocked');
+        r = null;
+      }
+      if (r && r.status === 524) throw new FetchError(TIMED_OUT, 524, 'proxy-blocked');
       if (r && r.status !== 403 && r.status < 520) return r;
       if (r) {
         throw new FetchError(
@@ -165,8 +178,39 @@ export function parseHandbookToc(html) {
   return { title, items };
 }
 
+// The Church site lists a manual's chapters with its "dynamic" API. Walk its JSON
+// for chapter addresses and titles, in order, whatever its exact shape.
+function tocFromDynamic(json) {
+  const items = [];
+  const seen = new Set();
+  const text = (v) => clean(typeof v === 'string' ? v.replace(/<[^>]+>/g, ' ') : '');
+  (function walk(node, depth) {
+    if (!node || depth > 14) return;
+    if (Array.isArray(node)) { node.forEach((x) => walk(x, depth + 1)); return; }
+    if (typeof node !== 'object') return;
+    const uri = typeof node.uri === 'string' ? node.uri.split(/[?#]/)[0] : '';
+    if (uri && isHandbookChapter(uri) && !seen.has(uri)) {
+      const t = text(node.title) || text(node.titleText) || text(node.name) || text(node.label);
+      if (t) { seen.add(uri); items.push({ path: uri, title: t }); }
+    }
+    Object.values(node).forEach((v) => walk(v, depth + 1));
+  })(json, 0);
+  const title = text(json?.meta?.title) || text(json?.title) || '';
+  return { title, items };
+}
+
 /** The Handbook's list of chapters in one language. */
 export async function loadHandbookToc(lang) {
+  try {
+    const r = await tryFetch(`${BASE}/study/api/v3/language-pages/type/dynamic?lang=${lang}&uri=${HANDBOOK}`);
+    if (r.ok) {
+      const data = tocFromDynamic(await r.json());
+      if (data.items.length >= 3) return { path: HANDBOOK, lang, title: data.title, items: data.items, source: sourceUrl(HANDBOOK, lang) };
+    }
+  } catch (e) {
+    if (e.kind === 'offline' || e.kind === 'proxy-blocked' || e.kind === 'timeout') throw e;
+  }
+  // Fall back to reading the links on the Handbook's own page.
   let { html, fromApi, metaTitle } = await fetchStudyHtml(HANDBOOK, lang);
   let data = parseHandbookToc(html);
   if (data.items.length < 3 && fromApi) {
