@@ -2,6 +2,7 @@
 import { VOLUMES, scripturePath, BIBLE_VOLS, bibleComUrl, bibleUsfm, MAGAZINES, MAGAZINE_FIRST_YEAR, MONTHS_SM, MONTHS_EN, STOPWORDS, PHRASES, SOUND_TIPS } from './data.js';
 import { state, onChange, setSetting, setLast, putCard, updateCard, deleteCard, liveCards, cardId } from './store.js';
 import { getPaired, getContent, getIssue, getHandbookToc, ApiError } from './api.js';
+import { LESSONS, LESSONS_SOURCE } from './lessons.js';
 import { parsePasted, getPasted, hasPasted, savePasted, removePasted } from './pasted.js';
 import { fetchBibleChapter, canFetchBible } from './biblecom.js';
 import * as srs from './srs.js';
@@ -182,7 +183,7 @@ function parseHash() {
 function route() {
   closeSheet();
   const { name, q } = parseHash();
-  const tab = { read: 'read', mags: 'read', article: 'read', hb: 'read', hbch: 'read', cards: 'cards', quiz: 'quiz', phrases: 'phrases', account: 'account', usage: 'account' }[name] || '';
+  const tab = { read: 'read', mags: 'read', article: 'read', hb: 'read', hbch: 'read', cards: 'cards', quiz: 'quiz', phrases: 'learn', learn: 'learn', lesson: 'learn', practice: 'learn', account: 'account', usage: 'account' }[name] || '';
   document.querySelectorAll('.tabbar a').forEach((a) => {
     if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
@@ -195,6 +196,9 @@ function route() {
     case 'cards': return renderCards(q.get('all') === '1');
     case 'quiz': return renderQuiz();
     case 'phrases': return renderPhrases(q.get('c'));
+    case 'learn': return renderLessons();
+    case 'lesson': return renderLesson(+q.get('n'), q.get('t'));
+    case 'practice': return renderPractice(+q.get('n'));
     case 'account': return renderAccount();
     case 'usage': return renderUsage();
     default: return renderScripture();
@@ -693,6 +697,216 @@ async function renderHandbookChapter(path) {
   }
 }
 
+
+// ---------------------------------------------------------------- lessons
+// Lessons from the Peace Corps Samoan Language Handbook (js/lessons.js).
+const LESSON_KEY = 'gsal.lessons.v1';
+const lessonLog = () => { try { return JSON.parse(localStorage.getItem(LESSON_KEY)) || {}; } catch { return {}; } };
+function logLesson(n, patch) {
+  const all = lessonLog();
+  all[n] = { ...(all[n] || {}), ...patch };
+  try { localStorage.setItem(LESSON_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+}
+const learnSeg = (which) => `<div class="chips" role="group" aria-label="Learn" style="margin:4px 0 2px">
+  <a class="chip ${which === 'lessons' ? 'on' : ''}" href="#/learn" ${which === 'lessons' ? 'aria-current="page"' : ''}>Lessons</a>
+  <a class="chip ${which === 'phrases' ? 'on' : ''}" href="#/phrases" ${which === 'phrases' ? 'aria-current="page"' : ''}>Phrases</a></div>`;
+const lessonCredit = () => `<p class="source">Adapted from the ${esc(LESSONS_SOURCE.title)}, ${esc(LESSONS_SOURCE.by)}.</p>`;
+
+function renderLessons() {
+  const log = lessonLog();
+  mount(`${learnSeg('lessons')}
+    <div class="page-head" style="flex-direction:column;align-items:flex-start;gap:2px"><h1>Lessons</h1><span class="meta">Everyday Samoan, step by step</span></div>
+    <ul class="lesson-list">${LESSONS.map((l) => {
+    const st = log[l.n] || {};
+    const pct = st.done ? 100 : Math.round(100 * (st.step || 0) / (practiceItems(l).length || 1));
+    return `<li><a class="lesson-item" href="#/lesson?n=${l.n}">
+      <span class="lesson-n ${st.done ? 'done' : ''}" aria-hidden="true">${st.done ? ICON.check : l.n}</span>
+      <span class="lesson-t"><b>${esc(l.title)}</b><span lang="sm" class="sm">${esc(l.sm)}</span>
+        <span class="small muted">${esc(l.situation || l.topic)}${st.done ? ' · done' : ''}</span>
+        ${!st.done && pct ? `<span class="lesson-bar" aria-label="${pct}% practised"><i style="width:${pct}%"></i></span>` : ''}</span></a></li>`;
+  }).join('')}</ul>
+    ${lessonCredit()}`, {});
+}
+
+/** One lesson as a reader "doc", so tapping a word saves it like everywhere else. */
+function lessonDoc(l) {
+  const pairs = [];
+  for (const sec of l.sections) for (const ph of sec.phrases) pairs.push({ sm: ph[0], en: ph[1], lit: ph[2] || '', com: ph[3] || '', sec: sec.title });
+  return { type: 'lesson', title: `Lesson ${l.n}`, pairs };
+}
+
+function renderLesson(n, tab) {
+  const l = LESSONS.find((x) => x.n === n);
+  if (!l) { location.hash = '#/learn'; return; }
+  const tabs = [['phrases', 'Phrases'], ['notes', 'Notes'], ...(l.culture?.length ? [['culture', 'Culture']] : []), ['practice', 'Practice']];
+  const t = tabs.some(([k]) => k === tab) ? tab : 'phrases';
+  logLesson(n, { seen: true });
+  const doc = lessonDoc(l);
+  const saved = savedSet();
+  let body = '';
+  if (t === 'phrases') {
+    let i = 0;
+    body = l.sections.map((sec) => `<h2 class="lesson-h">${esc(sec.title)}</h2>
+      ${sec.phrases.map((ph) => {
+        const p = doc.pairs[i];
+        const html = `<article class="lphrase" data-i="${i}"><div class="body">
+          <p class="smtext" lang="sm">${wordsHtml(p.sm, i, saved)}</p><p class="en">${esc(p.en)}</p>
+          ${p.lit ? `<p class="lit">Word for word: ${esc(p.lit)}</p>` : ''}${p.com ? `<p class="com">${esc(p.com)}</p>` : ''}</div>
+          ${speakBtn(p.sm.replace(/\s*\/\s*/g, ', '), 'verse-speak')}</article>`;
+        i += 1;
+        return html;
+      }).join('')}`).join('') + '<p class="small muted" style="margin:8px 4px 0">Tap any Samoan word to save it to your cards.</p>';
+  } else if (t === 'notes' || t === 'culture') {
+    const list = t === 'notes' ? l.notes : l.culture;
+    body = list.map(([h, txt]) => `<section class="card stack lnote"><h2>${esc(h)}</h2><p>${esc(txt)}</p></section>`).join('');
+  } else {
+    const st = lessonLog()[n] || {};
+    const total = practiceItems(l).length;
+    body = `<section class="card stack" style="gap:12px">
+      <p style="margin:0">${total} questions on this lesson’s phrases: matching, filling gaps, putting a conversation in order and more.</p>
+      ${st.done ? `<div class="ok">${ICON.check}<span>Done${st.score != null ? ` · ${st.score} of ${total} right first time` : ''}.</span></div>` : ''}
+      <a class="btn primary" href="#/practice?n=${n}">${st.done ? 'Practise again' : 'Start practice'}</a></section>`;
+  }
+  mount(`<div class="reader-head">
+      <a href="#/learn" class="row" style="min-height:44px;font-weight:600">${ICON.prev}<span>Lessons</span></a>
+      <div><span class="kicker">Lesson ${l.n}${l.situation ? ` · ${esc(l.situation)}` : ''}</span>
+        <h1 style="margin:2px 0 0;font:800 24px Montserrat,sans-serif">${esc(l.title)}</h1>
+        <p lang="sm" class="muted" style="margin:2px 0 0;font-family:Literata,serif">${esc(l.sm)}</p></div>
+      <ul class="comp">${l.competencies.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
+      <div class="seg" role="tablist" aria-label="Lesson parts">${tabs.map(([k, label]) => `<a role="tab" href="#/lesson?n=${n}&t=${k}" aria-selected="${k === t}" aria-pressed="${k === t}">${label}</a>`).join('')}</div>
+    </div>
+    ${t === 'phrases' ? voiceCalloutHtml() : ''}
+    <div class="stack" style="gap:8px">${body}</div>
+    <div class="row" style="justify-content:space-between;margin-top:16px">
+      ${n > 1 ? `<a class="btn small" href="#/lesson?n=${n - 1}">${ICON.prev} Lesson ${n - 1}</a>` : '<span></span>'}
+      ${LESSONS.some((x) => x.n === n + 1) ? `<a class="btn small" href="#/lesson?n=${n + 1}">Lesson ${n + 1} ${ICON.next}</a>` : ''}
+    </div>
+    ${lessonCredit()}`, { ...readerActions(doc), ...calloutActions });
+}
+
+// Turn a lesson's exercises into single questions: { kind, prompt, q, options, answer } or order.
+function practiceItems(l) {
+  const out = [];
+  const pick = (pool, answer, k = 2) => shuffle(pool.filter((x) => x !== answer)).slice(0, k);
+  for (const ex of l.practice || []) {
+    if (ex.type === 'match') {
+      const ens = ex.pairs.map((p) => p[1]);
+      for (const [sm, en] of ex.pairs) out.push({ kind: 'choice', prompt: ex.prompt, q: sm, qLang: 'sm', answer: en, options: shuffle([en, ...pick(ens, en)]) });
+    } else if (ex.type === 'gap') {
+      for (const [before, ans, after, wrong] of ex.items) out.push({ kind: 'choice', prompt: ex.prompt, gap: [before, after], answer: ans, options: shuffle([ans, ...wrong]), optLang: 'sm' });
+    } else if (ex.type === 'words') {
+      const sms = ex.items.map((p) => p[1]);
+      for (const [en, sm] of ex.items) out.push({ kind: 'choice', prompt: ex.prompt, q: en, answer: sm, options: shuffle([sm, ...pick(sms, sm)]), optLang: 'sm' });
+    } else if (ex.type === 'scramble') {
+      const all = ex.items.map((p) => p[1]);
+      for (const [jumbled, ans] of ex.items) out.push({ kind: 'choice', prompt: ex.prompt, q: jumbled, qLang: 'sm', answer: ans, options: shuffle([ans, ...pick(all, ans)]), optLang: 'sm' });
+    } else if (ex.type === 'reveal') {
+      for (const [sm, en] of ex.items) out.push({ kind: 'reveal', prompt: ex.prompt, q: sm, qLang: 'sm', answer: en });
+    } else if (ex.type === 'order') {
+      out.push({ kind: 'order', prompt: ex.prompt, lines: ex.lines });
+    }
+  }
+  return out;
+}
+
+function renderPractice(n) {
+  const l = LESSONS.find((x) => x.n === n);
+  if (!l) { location.hash = '#/learn'; return; }
+  const items = practiceItems(l);
+  const run = { i: 0, right: 0, answered: false, picked: [], mix: [] };
+  const id = mount(`<div class="reader-head">
+      <a href="#/lesson?n=${n}&t=practice" class="row" style="min-height:44px;font-weight:600">${ICON.prev}<span>Lesson ${n}</span></a>
+      <div class="row" style="justify-content:space-between;align-items:baseline"><h1 style="margin:0;font:800 22px Montserrat,sans-serif">Practice</h1><span id="pr-count" class="small muted"></span></div>
+      <div class="lesson-bar big" aria-hidden="true"><i id="pr-bar" style="width:0%"></i></div>
+    </div>
+    <div id="pr" class="stack" style="gap:12px" aria-live="polite"></div>`, {
+    opt: (el) => {
+      if (run.answered) return;
+      run.answered = true;
+      const it = items[run.i];
+      const ok = el.dataset.v === it.answer;
+      if (ok) run.right += 1;
+      document.querySelectorAll('#pr .option').forEach((b) => {
+        b.disabled = true;
+        if (b.dataset.v === it.answer) b.classList.add('right');
+        else if (b === el) b.classList.add('wrong');
+      });
+      showNext(ok ? 'Mālō! That’s right.' : `Not quite. It’s “${it.answer}”.`, ok);
+    },
+    reveal: () => {
+      document.getElementById('pr-ans').hidden = false;
+      document.getElementById('pr-reveal').hidden = true;
+      document.getElementById('pr-self').hidden = false;
+    },
+    self: (el) => { if (run.answered) return; run.answered = true; if (el.dataset.v === 'yes') run.right += 1; next(); },
+    line: (el) => {
+      if (run.answered) return;
+      run.picked.push(+el.dataset.k);
+      const it = items[run.i];
+      if (run.picked.length === it.lines.length) {
+        run.answered = true;
+        const ok = run.picked.every((v, k) => v === k);
+        if (ok) run.right += 1;
+        draw();
+        showNext(ok ? 'Mālō! That’s the right order.' : 'Not quite. Here’s the order:', ok, ok ? '' : `<ol class="order-key">${it.lines.map((t) => `<li lang="sm">${esc(t)}</li>`).join('')}</ol>`);
+      } else draw();
+    },
+    undo: () => { if (!run.answered && run.picked.length) { run.picked.pop(); draw(); } },
+    next: () => next(),
+  });
+  function next() {
+    run.i += 1; run.answered = false; run.picked = []; run.mix = [];
+    if (run.i >= items.length) {
+      logLesson(n, { done: true, step: items.length, score: run.right });
+      document.getElementById('pr-count').textContent = '';
+      document.getElementById('pr-bar').style.width = '100%';
+      const nextL = LESSONS.find((x) => x.n === n + 1);
+      document.getElementById('pr').innerHTML = `<section class="card stack" style="gap:12px;text-align:center;align-items:center">
+        <h2 style="margin:0;font:800 22px Montserrat,sans-serif">Mālō lava!</h2>
+        <p style="margin:0">${run.right} of ${items.length} right first time.</p>
+        <div class="row" style="justify-content:center"><a class="btn" href="#/practice?n=${n}">Practise again</a>
+        ${nextL ? `<a class="btn primary" href="#/lesson?n=${nextL.n}">Lesson ${nextL.n}: ${esc(nextL.title)}</a>` : `<a class="btn primary" href="#/learn">All lessons</a>`}</div></section>`;
+      return;
+    }
+    logLesson(n, { step: Math.max(run.i, (lessonLog()[n] || {}).step || 0) });
+    draw();
+  }
+  function showNext(msg, ok, extra = '') {
+    const last = run.i === items.length - 1;
+    document.getElementById('pr').insertAdjacentHTML('beforeend', `<div class="${ok ? 'ok' : 'notice'}" role="status">${ok ? ICON.check : ''}<span>${esc(msg)}</span></div>${extra}
+      <button class="btn primary" data-act="next">${last ? 'Finish' : 'Next'}</button>`);
+    document.querySelector('#pr [data-act="next"]').focus();
+  }
+  function draw() {
+    if (!alive(id)) return;
+    const it = items[run.i];
+    document.getElementById('pr-count').textContent = `${run.i + 1} of ${items.length}`;
+    document.getElementById('pr-bar').style.width = `${Math.round(100 * run.i / items.length)}%`;
+    const head = `<p class="pr-prompt">${esc(it.prompt)}</p>`;
+    let html = '';
+    if (it.kind === 'choice') {
+      const q = it.gap
+        ? `<p class="pr-q smtext" lang="sm">${esc(it.gap[0])}<span class="gapline">____</span>${esc(it.gap[1])}</p>`
+        : `<p class="pr-q ${it.qLang === 'sm' ? 'smtext' : ''}" ${it.qLang === 'sm' ? 'lang="sm"' : ''}>${esc(it.q)}</p>`;
+      html = `${head}${q}<div class="stack" style="gap:8px">${it.options.map((o) => `<button type="button" class="option ${it.optLang === 'sm' ? 'smw' : ''}" data-act="opt" data-v="${esc(o)}" ${it.optLang === 'sm' ? 'lang="sm"' : ''}>${esc(o)}</button>`).join('')}</div>`;
+    } else if (it.kind === 'reveal') {
+      html = `${head}<p class="pr-q smtext" lang="sm">${esc(it.q)}</p>${speakBtn(it.q)}
+        <p id="pr-ans" class="pr-ans" hidden>${esc(it.answer)}</p>
+        <button id="pr-reveal" class="btn primary" data-act="reveal">Show the English</button>
+        <div id="pr-self" class="stack" style="gap:8px" hidden><span class="small muted">Did you get it?</span>
+          <div class="row"><button class="btn" data-act="self" data-v="no">Not yet</button><button class="btn primary" data-act="self" data-v="yes">Yes, I got it</button></div></div>`;
+    } else {
+      if (!run.mix.length) { run.mix = shuffle(it.lines.map((_, k) => k)); if (run.mix.every((v, k) => v === k)) run.mix.reverse(); }
+      html = `${head}<p class="small muted" style="margin:0">Tap the lines in the order they’re said.</p>
+        <ol class="order-built">${run.picked.map((k) => `<li lang="sm">${esc(it.lines[k])}</li>`).join('') || '<li class="muted small" style="list-style:none">Your conversation will build here.</li>'}</ol>
+        <div class="order-pool">${run.mix.filter((k) => !run.picked.includes(k)).map((k) => `<button type="button" class="chip order-line" lang="sm" data-act="line" data-k="${k}">${esc(it.lines[k])}</button>`).join('')}</div>
+        ${run.picked.length && !run.answered ? '<button class="linkbtn small" data-act="undo" style="align-self:flex-start">Undo last</button>' : ''}`;
+    }
+    document.getElementById('pr').innerHTML = html;
+  }
+  draw();
+}
+
 // ---------------------------------------------------------------- save-word sheet
 // On wide screens (desktop) the sheet is a panel on the right that leaves the
 // reading visible and usable; on phones and tablets it slides up from the bottom.
@@ -1009,7 +1223,7 @@ function renderPhrases(catParam) {
   const cat = cats.includes(catParam) ? catParam : (state.settings.phraseCat && cats.includes(state.settings.phraseCat) ? state.settings.phraseCat : cats[0]);
   const saved = savedSet();
   const items = PHRASES[cat];
-  mount(`<div class="page-head"><h1>Phrases</h1></div>
+  mount(`${learnSeg('phrases')}<div class="page-head"><h1>Phrases</h1></div>
     <div class="chips" style="margin-bottom:12px">${cats.map((c) => `<button type="button" class="chip" data-act="cat" data-v="${esc(c)}" aria-pressed="${c === cat}">${esc(c)}</button>`).join('')}</div>
     <details class="tips" style="margin-bottom:12px"><summary>How Samoan sounds</summary>
       <ul>${SOUND_TIPS.map(([k, v]) => `<li><b lang="sm">${esc(k)}</b> ${esc(v)}</li>`).join('')}</ul></details>

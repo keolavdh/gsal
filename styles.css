@@ -366,3 +366,37 @@ input.text:focus { border-color: var(--primary); outline: none; }
   .sheet .grabber { display: none; }
   .sheet-body { padding: 28px 24px; }
 }
+
+/* ---------- Lessons (1.10.0) ---------- */
+.seg a { height: 38px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-weight: 500; font-size: 14px; color: var(--muted); padding: 0 6px; text-decoration: none; }
+.seg a[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.lesson-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lesson-item { background: var(--surface); border-radius: 16px; padding: 14px; display: flex; gap: 12px; align-items: flex-start; color: var(--ink); text-decoration: none; }
+.lesson-n { flex: none; width: 34px; height: 34px; border-radius: 17px; background: var(--primary-soft); color: var(--primary); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.lesson-n.done { background: var(--primary); color: var(--on-primary); }
+.lesson-n svg { width: 18px; height: 18px; }
+.lesson-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lesson-t b { font-size: 15px; }
+.lesson-t .sm { font-family: Literata, serif; font-size: 14px; color: var(--muted); }
+.lesson-bar { display: block; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; margin-top: 6px; }
+.lesson-bar.big { height: 6px; border-radius: 3px; margin-top: 0; }
+.lesson-bar i { display: block; height: 100%; background: var(--primary); transition: width .2s; }
+.kicker { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--primary); }
+.comp { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+.lesson-h { margin: 10px 4px 0; font-size: 12.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.lphrase { background: var(--surface); border-radius: 14px; padding: 12px 10px 12px 14px; display: grid; grid-template-columns: minmax(0, 1fr) 40px; gap: 8px; align-items: start; }
+.lphrase .smtext { font-size: 18px; line-height: 1.45; }
+.lphrase .en { margin: 3px 0 0; font-size: 14.5px; }
+.lphrase .lit { margin: 3px 0 0; font-size: 12.5px; color: var(--muted); font-style: italic; }
+.lphrase .com { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+.lnote h2 { margin: 0; font-size: 16px; }
+.lnote p { margin: 0; line-height: 1.55; }
+.pr-prompt { margin: 0; font-weight: 700; font-size: 16px; }
+.pr-q { margin: 0; font-size: 20px; }
+.pr-ans { margin: 0; font-size: 16px; padding: 10px 12px; border-radius: 12px; background: var(--primary-soft); }
+.gapline { display: inline-block; min-width: 3.2em; border-bottom: 2px solid var(--primary); margin: 0 4px; color: transparent; }
+.order-built { margin: 0; padding: 10px 10px 10px 32px; border: 1.5px dashed var(--border); border-radius: 14px; min-height: 64px; display: flex; flex-direction: column; gap: 6px; font-family: Literata, serif; font-size: 16px; }
+.order-pool { display: flex; flex-wrap: wrap; gap: 8px; }
+.order-line { font-family: Literata, serif; font-size: 16px; height: auto; min-height: 40px; padding: 6px 12px; white-space: normal; text-align: left; }
+.order-key { margin: 0; padding-left: 22px; font-family: Literata, serif; line-height: 1.6; }
+.notice svg, .ok svg { flex: none; }
