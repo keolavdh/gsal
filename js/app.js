@@ -1,7 +1,7 @@
 // GSAL — Gagana Sāmoa as an Additional Language
 import { VOLUMES, scripturePath, BIBLE_VOLS, bibleComUrl, bibleUsfm, MAGAZINES, MAGAZINE_FIRST_YEAR, MONTHS_SM, MONTHS_EN, STOPWORDS, PHRASES, SOUND_TIPS } from './data.js';
 import { state, onChange, setSetting, setLast, putCard, updateCard, deleteCard, liveCards, cardId } from './store.js';
-import { getPaired, getContent, getIssue, ApiError } from './api.js';
+import { getPaired, getContent, getIssue, getHandbookToc, ApiError } from './api.js';
 import { parsePasted, getPasted, hasPasted, savePasted, removePasted } from './pasted.js';
 import { fetchBibleChapter, canFetchBible } from './biblecom.js';
 import * as srs from './srs.js';
@@ -52,7 +52,7 @@ function applyTheme() {
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
   const dark = t === 'dark' || (t !== 'light' && darkMQ.matches);
-  document.getElementById('brand-mark').src = dark ? './img/gsal-mark-dark.svg' : './img/gsal-mark-light.svg';
+  document.querySelectorAll('#brand-mark, .rail-mark').forEach((img) => { img.src = dark ? './img/gsal-mark-dark.svg' : './img/gsal-mark-light.svg'; });
   document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', dark ? '#0A1E33' : '#F6FAFB'));
 }
 const isDark = () => document.documentElement.dataset.theme === 'dark' || (state.settings.theme !== 'light' && darkMQ.matches);
@@ -182,13 +182,15 @@ function parseHash() {
 function route() {
   closeSheet();
   const { name, q } = parseHash();
-  const tab = { read: 'read', mags: 'read', article: 'read', cards: 'cards', quiz: 'quiz', phrases: 'phrases' }[name] || '';
+  const tab = { read: 'read', mags: 'read', article: 'read', hb: 'read', hbch: 'read', cards: 'cards', quiz: 'quiz', phrases: 'phrases', account: 'account', usage: 'account' }[name] || '';
   document.querySelectorAll('.tabbar a').forEach((a) => {
     if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
   switch (name) {
     case 'mags': return renderMagazines(q);
+    case 'hb': return renderHandbook();
+    case 'hbch': return renderHandbookChapter(q.get('p'));
     case 'article': return renderArticle(q.get('p'));
     case 'cards': return renderCards(q.get('all') === '1');
     case 'quiz': return renderQuiz();
@@ -289,10 +291,15 @@ function modeSeg(mode) {
   </div>`;
 }
 
-const sourceSeg = (which) => `<div class="chips" role="group" aria-label="What to read">
-  <a class="chip ${which === 'scriptures' ? 'on' : ''}" href="#/read" ${which === 'scriptures' ? 'aria-current="page"' : ''}>Scriptures</a>
-  <a class="chip ${which === 'mags' ? 'on' : ''}" href="#/mags" ${which === 'mags' ? 'aria-current="page"' : ''}>Magazines</a>
-</div>`;
+// Scriptures always; Magazines and the Handbook as chosen in Settings.
+function sourceSeg(which) {
+  const list = [['scriptures', '#/read', 'Scriptures']];
+  if (state.settings.showMags !== false || which === 'mags') list.push(['mags', '#/mags', 'Magazines']);
+  if (state.settings.showHandbook || which === 'hb') list.push(['hb', '#/hb', 'Handbook']);
+  if (list.length < 2) return '';
+  return `<div class="chips" role="group" aria-label="What to read">${list.map(([k, href, label]) =>
+    `<a class="chip ${which === k ? 'on' : ''}" href="${href}" ${which === k ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</div>`;
+}
 
 const skeleton = (n = 4) => Array.from({ length: n }, () => `<div class="card stack" aria-hidden="true">
   <div class="skel" style="width:100%"></div><div class="skel" style="width:86%"></div><div class="skel" style="width:58%"></div></div>`).join('');
@@ -581,7 +588,8 @@ async function renderArticle(path) {
       <p id="a-title-en" class="muted" style="margin:0;font-size:14px"></p>
       ${modeSeg(mode)}
     </div>
-    <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`, { retry: () => route(), mode: (el) => { setSetting('readMode', el.dataset.v); route(); } });
+    ${voiceCalloutHtml()}
+    <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`, { retry: () => route(), mode: (el) => { setSetting('readMode', el.dataset.v); route(); }, ...calloutActions });
   try {
     const doc = await getPaired(path);
     if (!alive(id)) return;
@@ -589,7 +597,7 @@ async function renderArticle(path) {
     setLast('quizSource', { path, title: doc.title });
     document.getElementById('a-title').textContent = doc.title;
     document.getElementById('a-title-en').textContent = doc.titleEn;
-    Object.assign(view.actions, readerActions(doc));
+    Object.assign(view.actions, readerActions(doc), calloutActions);
     document.getElementById('reader').innerHTML = `
       ${mode === 'reveal' && doc.aligned ? '<div class="row" style="justify-content:space-between"><span class="small muted">Tap any Samoan word to save it.</span><button class="linkbtn small" data-act="revealAll">Show all English</button></div>' : ''}
       ${readerBody(doc, mode)}
@@ -604,13 +612,103 @@ async function renderArticle(path) {
   }
 }
 
+// ---------------------------------------------------------------- General Handbook
+const HB = '/manual/general-handbook';
+const hbNum = (t) => { const m = (t || '').match(/^(\d{1,2})\.\s+(.*)$/); return m ? [m[1], m[2]] : ['', t || '']; };
+
+async function renderHandbook() {
+  const id = mount(`<div class="reader-head">
+      ${sourceSeg('hb')}
+      <div><h1 class="display" style="margin:4px 0 0;font-size:28px;font-weight:800" lang="sm">Tusitaulima Aoao</h1>
+      <p class="muted" style="margin:2px 0 0;font-size:14px">General Handbook</p></div>
+    </div>
+    <span class="label" style="margin-top:12px;display:block">Chapters</span>
+    <div id="hb-list" class="stack" style="gap:8px" aria-live="polite">${skeleton(5)}</div>`, { retry: () => route() });
+  try {
+    const [sm, en] = await Promise.all([getHandbookToc('smo'), getHandbookToc('eng').catch(() => null)]);
+    if (!alive(id)) return;
+    const enBy = new Map((en?.items || []).map((x) => [x.path, x.title]));
+    setLast('handbook', true);
+    document.getElementById('hb-list').innerHTML = `<ul class="hb-list">${sm.items.map((x) => {
+      const [n, t] = hbNum(x.title);
+      const [, te] = hbNum(enBy.get(x.path) || '');
+      return `<li><a class="hb-item" href="#/hbch?p=${encodeURIComponent(x.path)}">
+        <span class="hb-n" aria-hidden="true">${esc(n || '•')}</span>
+        <span class="hb-t"><span lang="sm" class="sm">${n ? `<span class="sr">${esc(n)}. </span>` : ''}${esc(t)}</span>${te ? `<span class="en">${esc(te)}</span>` : ''}</span></a></li>`;
+    }).join('')}</ul>
+    <p class="source">Text from <a href="${esc(sm.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>. © Intellectual Reserve, Inc.</p>`;
+  } catch (err) {
+    if (!alive(id)) return;
+    document.getElementById('hb-list').innerHTML = errorHtml(err);
+  }
+}
+
+async function renderHandbookChapter(path) {
+  const mode = state.settings.readMode;
+  if (!path || !path.startsWith(HB + '/')) { location.hash = '#/hb'; return; }
+  const id = mount(`
+    <div class="reader-head">
+      <a href="#/hb" class="row" style="min-height:44px;font-weight:600">${ICON.prev}<span lang="sm">Tusitaulima Aoao</span></a>
+      <h1 id="a-title" lang="sm" style="margin:0;font-family:Literata,serif;font-weight:500;font-size:24px;line-height:1.3">…</h1>
+      <p id="a-title-en" class="muted" style="margin:0;font-size:14px"></p>
+      <div id="hb-sections"></div>
+      ${modeSeg(mode)}
+    </div>
+    ${voiceCalloutHtml()}
+    <div id="reader" class="stack" aria-live="polite">${skeleton()}</div>`, {
+    retry: () => route(), mode: (el) => { setSetting('readMode', el.dataset.v); route(); }, ...calloutActions,
+  });
+  try {
+    const doc = await getPaired(path);
+    if (!alive(id)) return;
+    current = doc;
+    setLast('quizSource', { path, title: doc.title });
+    document.getElementById('a-title').textContent = doc.title;
+    document.getElementById('a-title-en').textContent = doc.titleEn;
+    // Chapters are long: list the numbered sections (e.g. "3.4 …") to jump to.
+    const secs = doc.pairs.map((p, i) => [p, i]).filter(([p]) => p.kind === 'heading' && /^\d{1,2}\.\d/.test(p.sm));
+    if (secs.length > 1) {
+      document.getElementById('hb-sections').innerHTML = `<label class="sr" for="hb-sec">Jump to a section</label>
+        <select id="hb-sec" class="pick" style="width:100%" data-change="jump" lang="sm"><option value="">Jump to a section…</option>
+        ${secs.map(([p, i]) => `<option value="${i}">${esc(p.sm.length > 60 ? p.sm.slice(0, 58) + '…' : p.sm)}</option>`).join('')}</select>`;
+    }
+    Object.assign(view.actions, readerActions(doc), calloutActions, {
+      jump: (el) => {
+        const t = document.querySelector(`#reader .verse[data-i="${el.value}"]`);
+        if (t) t.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+        el.value = '';
+      },
+    });
+    document.getElementById('reader').innerHTML = `
+      ${mode === 'reveal' && doc.aligned ? '<div class="row" style="justify-content:space-between"><span class="small muted">Tap any Samoan word to save it.</span><button class="linkbtn small" data-act="revealAll">Show all English</button></div>' : ''}
+      ${readerBody(doc, mode)}
+      <div class="reader-foot">
+        <button class="btn soft" data-act="quiz">${ICON.quiz} Quiz me on this chapter</button>
+        <p class="source">Text from <a href="${esc(doc.source)}" target="_blank" rel="noopener">churchofjesuschrist.org</a>. © Intellectual Reserve, Inc.</p>
+      </div>`;
+  } catch (err) {
+    if (!alive(id)) return;
+    document.getElementById('a-title').textContent = '';
+    document.getElementById('reader').innerHTML = errorHtml(err);
+  }
+}
+
 // ---------------------------------------------------------------- save-word sheet
+// On wide screens (desktop) the sheet is a panel on the right that leaves the
+// reading visible and usable; on phones and tablets it slides up from the bottom.
+const wideMq = matchMedia('(min-width: 1100px)');
 function openSheet(html, actions) {
   $sheet.innerHTML = `<div class="sheet-body"><div class="grabber" aria-hidden="true"></div>${html}</div>`;
   $sheet._actions = actions;
-  if (!$sheet.open) $sheet.showModal();
+  const wide = wideMq.matches;
+  if ($sheet.open && $sheet._wide !== wide) $sheet.close();
+  if (!$sheet.open) { if (wide) $sheet.show(); else $sheet.showModal(); }
+  $sheet._wide = wide;
+  document.body.classList.toggle('panel-open', wide);
 }
 function closeSheet() { if ($sheet.open) $sheet.close(); }
+$sheet.addEventListener('close', () => document.body.classList.remove('panel-open'));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $sheet.open && $sheet._wide) closeSheet(); });
 $sheet.addEventListener('click', (e) => {
   if (e.target === $sheet) { closeSheet(); return; }
   const el = e.target.closest('[data-act]');
@@ -644,7 +742,8 @@ function openWordSheet({ word, ctxSm, ctxEn, ref, existing }) {
         <button type="submit" class="btn primary">${card ? 'Save' : 'Add to cards'}</button>
       </div>
       ${card ? '<button type="button" class="linkbtn" data-act="remove" style="color:var(--coral-ink)">Remove from cards</button>' : ''}
-    </form>`, {
+    </form>
+    ${wideMq.matches ? savedHereHtml(ref) : ''}`, {
     cancel: closeSheet,
     remove: () => { deleteCard(card.id); closeSheet(); toast('Removed from cards'); refreshSaved(); },
     submit: (form) => {
@@ -657,6 +756,16 @@ function openWordSheet({ word, ctxSm, ctxEn, ref, existing }) {
     },
   });
   setTimeout(() => document.getElementById('meaning')?.focus(), 50);
+}
+
+// Desktop panel: the words already saved from this chapter or article.
+function savedHereHtml(ref) {
+  const base = (ref || '').replace(/:\d+$/, '');
+  if (!base) return '';
+  const here = Object.values(state.cards).filter((c) => !c.deleted && c.ref && (c.ref === base || c.ref.startsWith(base + ':')));
+  if (!here.length) return '';
+  return `<div class="saved-here"><span class="label">Saved from here</span>
+    <ul>${here.slice(-12).reverse().map((c) => `<li><span lang="sm">${esc(c.sm)}</span><span class="muted">${esc(c.en || '—')}</span></li>`).join('')}</ul></div>`;
 }
 
 function refreshSaved() {
@@ -941,7 +1050,7 @@ const mb = (n) => `${Math.round(n / 1e6)} MB`;
 const CALLOUT_KEY = 'gsal.voiceCallout.v1';
 const calloutDismissed = () => { try { return localStorage.getItem(CALLOUT_KEY) === 'dismissed'; } catch { return false; } };
 
-/** First-visit card on the Read screen offering the Samoan voice. */
+/** First-visit card on scripture chapters and magazine articles offering the Samoan voice. */
 function voiceCalloutHtml() {
   const v = voice.status;
   if (!voice.configured || v.state === 'installed' || (calloutDismissed() && v.state !== 'downloading')) return '<div id="voice-callout" hidden></div>';
@@ -1065,13 +1174,21 @@ async function renderAccount() {
       <section class="card stack" aria-labelledby="set-h"><h2 id="set-h" style="margin:0;font-size:18px">Settings</h2>
         <span class="label">Appearance</span>
         <div class="seg" role="group" aria-label="Appearance">${[['system', 'Auto'], ['light', 'Light'], ['dark', 'Dark']].map(([v, l]) => `<button type="button" data-act="theme" data-v="${v}" aria-pressed="${theme === v}">${l}</button>`).join('')}</div>
+        <span class="label">What you can read</span>
+        <p class="small muted" style="margin:0">Choose what shows on the Read screen. Scriptures are always shown.</p>
+        ${[['showMags', 'Magazines', 'Liahona, For the Strength of Youth and Friend.', state.settings.showMags !== false],
+           ['showHandbook', 'General Handbook', '<span lang="sm">Tusitaulima Aoao</span>: Serving in The Church of Jesus Christ of Latter-day Saints.', !!state.settings.showHandbook]]
+          .map(([k, t, sub, on]) => `<div class="row" style="flex-wrap:nowrap;align-items:flex-start;gap:12px">
+            <div style="flex:1;display:flex;flex-direction:column;gap:2px"><span id="${k}-l" style="font-weight:600">${t}</span><span class="small muted">${sub}</span></div>
+            <button type="button" class="switch" role="switch" aria-checked="${on}" aria-labelledby="${k}-l" data-act="showSource" data-k="${k}"><span></span></button></div>`).join('')}
+        ${state.settings.showHandbook ? '<p class="small" style="margin:0;padding:10px 12px;border-radius:10px;background:var(--primary-soft)">A <b>Handbook</b> button now shows on the Read screen. <a href="#/hb" style="font-weight:600">Open it</a></p>' : ''}
         <span class="label">Reading</span>
         <div class="seg" role="group" aria-label="Default reading mode">${[['reveal', 'Tap to reveal'], ['side', 'Side by side']].map(([v, l]) => `<button type="button" data-act="mode" data-v="${v}" aria-pressed="${state.settings.readMode === v}">${l}</button>`).join('')}</div>
       </section>
       ${voiceSection()}
       ${usage.enabled ? `<p class="small muted" style="margin:0 4px">The app keeps count when it is accessed and from where. No personal information is recorded.</p>` : ''}
       ${usage.enabled && (a.isAdmin || usage.savedKey()) ? `<a class="btn" href="#/usage" style="align-self:flex-start">Usage · only you</a>` : ''}
-      <p class="small muted" style="margin:0 4px">Scripture and magazine text is loaded from churchofjesuschrist.org when you read it, © Intellectual Reserve, Inc. GSAL is a personal study tool and isn’t an official Church app.</p>
+      <p class="small muted" style="margin:0 4px">Scripture, magazine and Handbook text is loaded from churchofjesuschrist.org when you read it, © Intellectual Reserve, Inc. GSAL is a personal study tool and isn’t an official Church app.</p>
       <details class="card version"><summary class="row" style="justify-content:space-between;min-height:32px;cursor:pointer"><span><b>GSAL ${esc(APP_VERSION)}</b></span><span class="linkbtn small" style="padding:0">What’s new</span></summary>
         <div class="stack" style="gap:14px;margin-top:10px">${CHANGES.map((c) => `<div><div class="small"><b>${esc(c.version)}</b> <span class="muted">· ${esc(c.date)}</span></div>
           <ul class="small" style="margin:4px 0 0;padding-left:18px;line-height:1.55">${c.items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`).join('')}</div></details>
@@ -1080,6 +1197,12 @@ async function renderAccount() {
     signin: () => sync.signIn(),
     signout: async () => { await sync.signOutUser(); toast('Signed out. Your cards stay on this device.'); },
     theme: (el) => { setSetting('theme', el.dataset.v); applyTheme(); renderAccount(); },
+    showSource: (el) => {
+      const k = el.dataset.k;
+      const on = k === 'showMags' ? state.settings.showMags === false : !state.settings.showHandbook;
+      setSetting(k, on);
+      renderAccount();
+    },
     voiceInstall: () => voice.install(),
     voiceWarm: () => {
       const on = state.settings.voiceWarm === false;

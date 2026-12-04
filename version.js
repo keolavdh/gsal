@@ -1,10 +1,28 @@
 // GSAL's version. Raise it with every release you upload:
 //   1.3.0 → 1.3.1 for fixes, → 1.4.0 for new features, → 2.0.0 for big changes.
 // Phones that have GSAL open will offer to reload when this changes.
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.9.0';
 
 // Shown under Settings → What's new (newest first).
 export const CHANGES = [
+  {
+    version: '1.9.0', date: '4 December 2026', items: [
+      'Tablet layout: the menu moves to a rail down the left, with bigger reading text.',
+      'Desktop layout: a sidebar menu with Settings in it, Samoan and English in true side-by-side columns, and a panel on the right for saving words that lists the words already saved from that chapter.',
+    ],
+  },
+  {
+    version: '1.8.0', date: '4 December 2026', items: [
+      'The General Handbook (Tusitaulima Aoao) in Samoan and English. Turn it on in Settings → What you can read, then tap Handbook on the Read screen.',
+      'Handbook chapters have a “Jump to a section” list, the voice, saving words and quizzes, and the “Hear Samoan read aloud” box if the voice isn’t downloaded.',
+      'Magazines can now be turned off in Settings too.',
+    ],
+  },
+  {
+    version: '1.7.1', date: '4 December 2026', items: [
+      'Magazine articles now show the “Hear Samoan read aloud” box too, if the voice isn’t downloaded yet. Choosing “Not now” hides it everywhere.',
+    ],
+  },
   {
     version: '1.7.0', date: '3 December 2026', items: [
       'Bible chapters have a “Get the Samoan from Bible.com” button. It fetches that chapter of O le Tusi Paia only when you tap it, then keeps it on your device.',

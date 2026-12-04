@@ -1,5 +1,5 @@
 // Loads text (via church.js), with a small cache in the browser.
-import { loadContent, loadIssue, FetchError } from './church.js';
+import { loadContent, loadIssue, loadHandbookToc, FetchError } from './church.js';
 const CACHE_KEY = 'gsal.cache.v1';
 const MAX = 40;
 const WEEK = 7 * 24 * 3600 * 1000;
@@ -24,7 +24,7 @@ async function get(endpoint, path, lang) {
   if (hit && Date.now() - hit.t < WEEK) return hit.d;
   let body;
   try {
-    body = await (endpoint === 'issue' ? loadIssue(path, lang) : loadContent(path, lang));
+    body = await (endpoint === 'issue' ? loadIssue(path, lang) : endpoint === 'toc' ? loadHandbookToc(lang) : loadContent(path, lang));
   } catch (err) {
     if (hit && err.status !== 404) return hit.d; // use an older copy when offline or blocked
     throw err;
@@ -36,6 +36,7 @@ async function get(endpoint, path, lang) {
 
 export const getContent = (path, lang) => get('content', path, lang);
 export const getIssue = (path, lang) => get('issue', path, lang);
+export const getHandbookToc = (lang) => get('toc', '/manual/general-handbook', lang);
 
 /** Loads Samoan + English and pairs the blocks by id. English is optional. */
 export async function getPaired(path) {

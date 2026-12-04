@@ -11,6 +11,10 @@ const ARTICLE_RE = new RegExp(`^\\/(${MAGS})\\/\\d{4}\\/\\d{2}(-se)?\\/[a-z0-9][
 export const isScripture = (p) => SCRIPTURE_RE.test(p);
 export const isIssue = (p) => ISSUE_RE.test(p);
 export const isArticle = (p) => ARTICLE_RE.test(p);
+// The General Handbook: /manual/general-handbook and its chapters.
+export const HANDBOOK = '/manual/general-handbook';
+const HB_CHAPTER_RE = /^\/manual\/general-handbook\/[a-z0-9][a-z0-9-]{0,150}$/;
+export const isHandbookChapter = (p) => HB_CHAPTER_RE.test(p);
 export const sourceUrl = (path, lang) => `${BASE}/study${path}?lang=${lang}`;
 
 export class FetchError extends Error {
@@ -143,9 +147,39 @@ export function parseIssue(html, issuePath) {
   return { title, items };
 }
 
+/** The Handbook's chapters → { title, items: [{ path, title }] } */
+export function parseHandbookToc(html) {
+  const doc = parse(html);
+  const items = [];
+  const seen = new Set();
+  for (const a of doc.querySelectorAll('a[href]')) {
+    let p = (a.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0];
+    if (p.startsWith('/study')) p = p.slice('/study'.length);
+    if (!isHandbookChapter(p) || seen.has(p)) continue;
+    const t = clean(a.querySelector('.title, h2, h3, p.title')?.textContent) || clean(a.textContent);
+    if (!t) continue;
+    seen.add(p);
+    items.push({ path: p, title: t });
+  }
+  const title = clean(doc.querySelector('h1')?.textContent);
+  return { title, items };
+}
+
+/** The Handbook's list of chapters in one language. */
+export async function loadHandbookToc(lang) {
+  let { html, fromApi, metaTitle } = await fetchStudyHtml(HANDBOOK, lang);
+  let data = parseHandbookToc(html);
+  if (data.items.length < 3 && fromApi) {
+    ({ html } = await fetchStudyHtml(HANDBOOK, lang, { preferPage: true }));
+    data = parseHandbookToc(html);
+  }
+  if (!data.items.length) throw new FetchError('Not found', 404, 'missing');
+  return { path: HANDBOOK, lang, title: data.title || metaTitle || '', items: data.items, source: sourceUrl(HANDBOOK, lang) };
+}
+
 /** One chapter or article in one language. */
 export async function loadContent(path, lang) {
-  if (!(isScripture(path) || isArticle(path))) throw new FetchError('Unknown page', 400, 'bad');
+  if (!(isScripture(path) || isArticle(path) || isHandbookChapter(path))) throw new FetchError('Unknown page', 400, 'bad');
   const { html, metaTitle } = await fetchStudyHtml(path, lang);
   const data = isScripture(path) ? parseChapter(html) : parseArticle(html);
   // The API gives the full title, e.g. "Mataupu Faavae ma Feagaiga 1" rather than "Vaega 1".

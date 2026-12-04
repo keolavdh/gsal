@@ -1,7 +1,8 @@
 # GSAL — Gagana Sāmoa as an Additional Language
 
-Learn Samoan by reading the scriptures and Church magazines (Liahona, For the Strength
-of Youth, Friend) in Samoan with the English alongside. Tap a word to save it,
+Learn Samoan by reading the scriptures, Church magazines (Liahona, For the Strength
+of Youth, Friend) and, if turned on in Settings, the General Handbook, in Samoan with the
+English alongside. Tap a word to save it,
 review it with flashcards in both directions, take quizzes on what you've read,
 and learn everyday phrases.
 
