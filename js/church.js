@@ -178,25 +178,38 @@ export function parseHandbookToc(html) {
   return { title, items };
 }
 
-// The Church site lists a manual's chapters with its "dynamic" API. Walk its JSON
-// for chapter addresses and titles, in order, whatever its exact shape.
+// The Church site lists a manual's chapters with its "dynamic" API. A chapter is
+// one page; its sections (1.0, 1.1, …) are links into that page. So for each page,
+// use the title of the highest entry whose links all lead to that one page: the
+// chapter ("1. God’s Plan…"), not its first section ("1.0 Introduction").
 function tocFromDynamic(json) {
+  const text = (v) => clean(typeof v === 'string' ? v.replace(/<[^>]+>/g, ' ') : '');
+  const titleOf = (n) => text(n.title) || text(n.titleText) || text(n.name) || text(n.label);
+  const uriOf = (n) => (typeof n.uri === 'string' ? n.uri.split(/[?#]/)[0] : '');
+  const pathsIn = (node, out = new Set(), depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 16) return out;
+    if (!Array.isArray(node)) { const u = uriOf(node); if (u && isHandbookChapter(u)) out.add(u); }
+    Object.values(node).forEach((v) => pathsIn(v, out, depth + 1));
+    return out;
+  };
   const items = [];
   const seen = new Set();
-  const text = (v) => clean(typeof v === 'string' ? v.replace(/<[^>]+>/g, ' ') : '');
   (function walk(node, depth) {
-    if (!node || depth > 14) return;
-    if (Array.isArray(node)) { node.forEach((x) => walk(x, depth + 1)); return; }
-    if (typeof node !== 'object') return;
-    const uri = typeof node.uri === 'string' ? node.uri.split(/[?#]/)[0] : '';
-    if (uri && isHandbookChapter(uri) && !seen.has(uri)) {
-      const t = text(node.title) || text(node.titleText) || text(node.name) || text(node.label);
-      if (t) { seen.add(uri); items.push({ path: uri, title: t }); }
+    if (!node || typeof node !== 'object' || depth > 16) return;
+    if (!Array.isArray(node)) {
+      const t = titleOf(node);
+      const paths = t ? pathsIn(node) : null;
+      if (t && paths.size === 1) {
+        const [p] = paths;
+        if (!seen.has(p)) { seen.add(p); items.push({ path: p, title: t }); }
+        return;
+      }
     }
     Object.values(node).forEach((v) => walk(v, depth + 1));
   })(json, 0);
-  const title = text(json?.meta?.title) || text(json?.title) || '';
-  return { title, items };
+  const title = text(json?.toc?.title) || text(json?.content?.meta?.title) || text(json?.meta?.title) || text(json?.title) || '';
+  // Leave out the title page and the contents page.
+  return { title, items: items.filter((x) => !/\/(title-page|contents)$/.test(x.path)) };
 }
 
 /** The Handbook's list of chapters in one language. */
