@@ -710,13 +710,15 @@ function logLesson(n, patch) {
 const learnSeg = (which) => `<div class="chips" role="group" aria-label="Learn" style="margin:4px 0 2px">
   <a class="chip ${which === 'lessons' ? 'on' : ''}" href="#/learn" ${which === 'lessons' ? 'aria-current="page"' : ''}>Lessons</a>
   <a class="chip ${which === 'phrases' ? 'on' : ''}" href="#/phrases" ${which === 'phrases' ? 'aria-current="page"' : ''}>Phrases</a></div>`;
+// Lessons shown: all, except optional ones (the rude-words lesson) unless turned on in Settings.
+const visibleLessons = () => LESSONS.filter((l) => !l.optional || (l.optional === 'rude' && state.settings.showRudeLesson));
 const lessonCredit = () => `<p class="source">Adapted from the ${esc(LESSONS_SOURCE.title)}, ${esc(LESSONS_SOURCE.by)}.</p>`;
 
 function renderLessons() {
   const log = lessonLog();
   mount(`${learnSeg('lessons')}
     <div class="page-head" style="flex-direction:column;align-items:flex-start;gap:2px"><h1>Lessons</h1><span class="meta">Everyday Samoan, step by step</span></div>
-    <ul class="lesson-list">${LESSONS.map((l) => {
+    <ul class="lesson-list">${visibleLessons().map((l) => {
     const st = log[l.n] || {};
     const pct = st.done ? 100 : Math.round(100 * (st.step || 0) / (practiceItems(l).length || 1));
     return `<li><a class="lesson-item" href="#/lesson?n=${l.n}">
@@ -736,9 +738,13 @@ function lessonDoc(l) {
 }
 
 function renderLesson(n, tab) {
-  const l = LESSONS.find((x) => x.n === n);
+  const list = visibleLessons();
+  const at = list.findIndex((x) => x.n === n);
+  const l = list[at];
   if (!l) { location.hash = '#/learn'; return; }
-  const tabs = [['phrases', 'Phrases'], ['notes', 'Notes'], ...(l.culture?.length ? [['culture', 'Culture']] : []), ['practice', 'Practice']];
+  const prevL = list[at - 1];
+  const nextL = list[at + 1];
+  const tabs = [['phrases', 'Phrases'], ...(l.notes?.length ? [['notes', 'Notes']] : []), ...(l.culture?.length ? [['culture', 'Culture']] : []), ['practice', 'Practice']];
   const t = tabs.some(([k]) => k === tab) ? tab : 'phrases';
   logLesson(n, { seen: true });
   const doc = lessonDoc(l);
@@ -757,7 +763,7 @@ function renderLesson(n, tab) {
         return html;
       }).join('')}`).join('') + '<p class="small muted" style="margin:8px 4px 0">Tap any Samoan word to save it to your cards.</p>';
   } else if (t === 'notes' || t === 'culture') {
-    const list = t === 'notes' ? l.notes : l.culture;
+    const list = (t === 'notes' ? l.notes : l.culture) || [];
     body = list.map(([h, txt]) => `<section class="card stack lnote"><h2>${esc(h)}</h2><p>${esc(txt)}</p></section>`).join('');
   } else {
     const st = lessonLog()[n] || {};
@@ -778,8 +784,8 @@ function renderLesson(n, tab) {
     ${t === 'phrases' ? voiceCalloutHtml() : ''}
     <div class="stack" style="gap:8px">${body}</div>
     <div class="row" style="justify-content:space-between;margin-top:16px">
-      ${n > 1 ? `<a class="btn small" href="#/lesson?n=${n - 1}">${ICON.prev} Lesson ${n - 1}</a>` : '<span></span>'}
-      ${LESSONS.some((x) => x.n === n + 1) ? `<a class="btn small" href="#/lesson?n=${n + 1}">Lesson ${n + 1} ${ICON.next}</a>` : ''}
+      ${prevL ? `<a class="btn small" href="#/lesson?n=${prevL.n}">${ICON.prev} Lesson ${prevL.n}</a>` : '<span></span>'}
+      ${nextL ? `<a class="btn small" href="#/lesson?n=${nextL.n}">Lesson ${nextL.n} ${ICON.next}</a>` : ''}
     </div>
     ${lessonCredit()}`, { ...readerActions(doc), ...calloutActions });
 }
@@ -810,7 +816,7 @@ function practiceItems(l) {
 }
 
 function renderPractice(n) {
-  const l = LESSONS.find((x) => x.n === n);
+  const l = visibleLessons().find((x) => x.n === n);
   if (!l) { location.hash = '#/learn'; return; }
   const items = practiceItems(l);
   const run = { i: 0, right: 0, answered: false, picked: [], mix: [] };
@@ -860,7 +866,8 @@ function renderPractice(n) {
       logLesson(n, { done: true, step: items.length, score: run.right });
       document.getElementById('pr-count').textContent = '';
       document.getElementById('pr-bar').style.width = '100%';
-      const nextL = LESSONS.find((x) => x.n === n + 1);
+      const vis = visibleLessons();
+      const nextL = vis[vis.findIndex((x) => x.n === n) + 1];
       document.getElementById('pr').innerHTML = `<section class="card stack" style="gap:12px;text-align:center;align-items:center">
         <h2 style="margin:0;font:800 22px Montserrat,sans-serif">Mālō lava!</h2>
         <p style="margin:0">${run.right} of ${items.length} right first time.</p>
@@ -1396,6 +1403,11 @@ async function renderAccount() {
             <div style="flex:1;display:flex;flex-direction:column;gap:2px"><span id="${k}-l" style="font-weight:600">${t}</span><span class="small muted">${sub}</span></div>
             <button type="button" class="switch" role="switch" aria-checked="${on}" aria-labelledby="${k}-l" data-act="showSource" data-k="${k}"><span></span></button></div>`).join('')}
         ${state.settings.showHandbook ? '<p class="small" style="margin:0;padding:10px 12px;border-radius:10px;background:var(--primary-soft)">A <b>Handbook</b> button now shows on the Read screen. <a href="#/hb" style="font-weight:600">Open it</a></p>' : ''}
+        <span class="label">Lessons</span>
+        <div class="row" style="flex-wrap:nowrap;align-items:flex-start;gap:12px">
+          <div style="flex:1;display:flex;flex-direction:column;gap:2px"><span id="showRudeLesson-l" style="font-weight:600">“Responding to rude words” lesson</span>
+          <span class="small muted">Adds it as the last lesson. It teaches respectful ways to answer someone who is being rude.</span></div>
+          <button type="button" class="switch" role="switch" aria-checked="${!!state.settings.showRudeLesson}" aria-labelledby="showRudeLesson-l" data-act="showSource" data-k="showRudeLesson"><span></span></button></div>
         <span class="label">Reading</span>
         <div class="seg" role="group" aria-label="Default reading mode">${[['reveal', 'Tap to reveal'], ['side', 'Side by side']].map(([v, l]) => `<button type="button" data-act="mode" data-v="${v}" aria-pressed="${state.settings.readMode === v}">${l}</button>`).join('')}</div>
       </section>
@@ -1413,7 +1425,7 @@ async function renderAccount() {
     theme: (el) => { setSetting('theme', el.dataset.v); applyTheme(); renderAccount(); },
     showSource: (el) => {
       const k = el.dataset.k;
-      const on = k === 'showMags' ? state.settings.showMags === false : !state.settings.showHandbook;
+      const on = k === 'showMags' ? state.settings.showMags === false : !state.settings[k];
       setSetting(k, on);
       renderAccount();
     },

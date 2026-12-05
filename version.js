@@ -1,10 +1,16 @@
 // GSAL's version. Raise it with every release you upload:
 //   1.3.0 → 1.3.1 for fixes, → 1.4.0 for new features, → 2.0.0 for big changes.
 // Phones that have GSAL open will offer to reload when this changes.
-export const APP_VERSION = '1.10.2';
+export const APP_VERSION = '1.11.0';
 
 // Shown under Settings → What's new (newest first).
 export const CHANGES = [
+  {
+    version: '1.11.0', date: '5 December 2026', items: [
+      'All the lessons from the Peace Corps Samoan Language Handbook: 47 lessons, from counting and telling time to family, meeting people of rank, presenting a gift, weddings, funerals and Samoan cricket.',
+      'A lesson on responding to rude words can be added in Settings → Lessons. It is off unless you turn it on.',
+    ],
+  },
   {
     version: '1.10.2', date: '4 December 2026', items: [
       'The Handbook’s chapter list shows the chapter titles (such as “1. God’s Plan…”) instead of each chapter’s first section.',

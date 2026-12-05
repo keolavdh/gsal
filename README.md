@@ -227,8 +227,10 @@ Then open http://localhost:8000.
   it in instead. Either way GSAL then reads it like any other chapter (voice, saving
   words, quizzes), and keeps it on that device only (`js/pasted.js`); it isn't synced.
   **Update your Worker** with `optional/cloudflare-worker.js` from 1.7.0 for the button.
-- **Lessons** (Learn tab) are adapted from the Peace Corps Samoan Language Handbook
-  (1991, public domain), transcribed into `js/lessons.js`. Have a Samoan speaker check new
-  lessons before release; the practice answers were written for GSAL.
+- **Lessons** (Learn tab) are adapted from all 48 lessons of the Peace Corps Samoan Language
+  Handbook (1991, public domain), transcribed into `js/lessons.js`. The handbook's Lesson 30
+  (rude words) is moved to the end and only shown when turned on in Settings → Lessons; the
+  remedies in Lesson 43 are left out. Have a Samoan speaker check the lessons before sharing
+  widely; the practice answers were written for GSAL.
 - **Flashcards** use spaced repetition: Again, Hard, Good and Easy set when a card comes back.
   Each word has two cards, Samoan → English and English → Samoan, scheduled separately.
